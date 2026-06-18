@@ -1,0 +1,252 @@
+---
+title: "Core Canton Concepts"
+sidebarTitle: "Core Concepts"
+description: "The essential building blocks of Canton Network: parties, validators, synchronizers, contracts, choices, and signatories explained."
+---
+
+Understanding Canton requires grasping four fundamental concepts: **parties**, **validators**, **synchronizers**, and **smart contracts** (Daml templates). This page introduces each one and explains how they work together in every transaction.
+
+## Parties
+
+A **party** is an on-ledger identity in Canton — analogous to an address or account on other blockchains, but with explicit authorization semantics built in.
+
+### Party identifier format
+
+```
+alice::1220f2fe29866fd6a0009ecc8a64ccdc09f1958bd0f801166baaee469d1251b2eb72
+└┬┘  └─────────────────────────────────────────────────────────────────────┘
+name                    fingerprint (hash of the party's public key)
+```
+
+### What parties can do
+
+| Capability | Description |
+|------------|-------------|
+| **Sign** | Authorize contract creation (as signatory) |
+| **Act** | Execute choices on contracts (as controller) |
+| **See** | Observe contracts and transactions (as stakeholder) |
+| **Validate** | Confirm transactions affecting their contracts |
+
+### Local vs. external parties
+
+| Type | Keys held by | Use case |
+|------|--------------|----------|
+| **Local party** | The hosting validator | Simpler; the validator signs on the party's behalf. Good for backend automation. |
+| **External party** | An external system | User wallets; requires an explicit signing workflow |
+
+<Note>
+  Unlike Ethereum addresses, parties create state on validators and have costs associated with creation. Design your party structure deliberately — don't create parties you don't need.
+</Note>
+
+### Party roles in contracts
+
+Every party that interacts with a contract does so in one of three roles:
+
+| Role | Can create? | Can see? | Can exercise choices? |
+|------|-------------|----------|-----------------------|
+| **Signatory** | Must authorize | Always | If also declared as controller |
+| **Observer** | No | Always (while contract is active) | If also declared as controller |
+| **Controller** | No | While exercising | Yes — their specific choices |
+
+<Tip>
+  **Stakeholder** is the umbrella term for signatories and observers together — every party who can see a contract. Validators store contracts for their hosted parties whenever those parties are stakeholders.
+</Tip>
+
+## Validators (participant nodes)
+
+A **validator** hosts parties, stores their contract data, and participates in the Canton protocol. You interact with the ledger through your validator's Ledger API.
+
+### What validators do
+
+| Function | Description |
+|----------|-------------|
+| **Host parties** | Store contracts for all parties assigned to them |
+| **Execute Daml** | Run smart contract logic when commands are submitted |
+| **Validate transactions** | Verify authorization and correctness for their parties |
+| **Expose the Ledger API** | Provide gRPC and JSON APIs for your applications |
+
+### Validator architecture
+
+```mermaid
+flowchart TB
+    subgraph Validator[Validator Node]
+        PART[Participant<br>Daml execution engine]
+        DB[(Ledger Store<br>Party contracts)]
+        API[Ledger API<br>gRPC / JSON]
+    end
+
+    App[Your Application] --> API
+    API --> PART
+    PART --> DB
+    PART <--> SYNC[Synchronizer]
+```
+
+### Key characteristics
+
+- Each validator maintains a **localized, private view** of the ledger called the Active Contract Set (ACS)
+- Validators store only the contracts where their hosted parties are stakeholders — no global replication
+- Multiple parties can be hosted on a single validator
+- A party can be hosted on multiple validators
+- Validators can connect to multiple synchronizers
+
+<Warning>
+  Your hosting validator can see all of your data. Choosing your validator is a trust decision. Run your own validator if data sovereignty is critical.
+</Warning>
+
+## Synchronizers
+
+A **synchronizer** coordinates transaction ordering and consensus without seeing transaction content. It consists of two sub-components.
+
+### Sequencer
+
+The sequencer orders and distributes messages:
+
+| Function | Description |
+|----------|-------------|
+| **Order** | Assign timestamps and total ordering to all messages |
+| **Distribute** | Route encrypted message views to entitled recipients |
+| **Consistency** | Ensure all participants see the same order |
+
+The sequencer does **not** decrypt messages, see transaction content, or permanently store transaction data.
+
+### Mediator
+
+The mediator facilitates the confirmation protocol:
+
+| Function | Description |
+|----------|-------------|
+| **Collect** | Gather confirmation verdicts from participants |
+| **Aggregate** | Determine whether the confirmation threshold is met |
+| **Declare** | Announce the transaction outcome — commit or reject |
+
+The mediator does **not** see transaction content or know what it is confirming.
+
+### The Global Synchronizer
+
+The **Global Synchronizer** is the public synchronizer for Canton Network, operated by Super Validators and governed by the Canton Foundation:
+
+```mermaid
+flowchart TB
+    subgraph GS[Global Synchronizer]
+        subgraph SVs[Super Validators]
+            SV1[SV 1]
+            SV2[SV 2]
+            SV3[SV N]
+        end
+        SEQ[Distributed Sequencer]
+        MED[Distributed Mediator]
+    end
+
+    V1[Validator A] <--> SEQ
+    V2[Validator B] <--> SEQ
+    V3[Validator C] <--> SEQ
+    SEQ <--> MED
+```
+
+- Decentralized — no single operator controls it
+- Uses **Canton Coin (CC)** to pay transaction fees (called "traffic")
+- Governed by the **Canton Foundation** (under the Linux Foundation)
+
+## Smart contracts (Daml templates)
+
+Smart contracts in Canton are written in **Daml**, a purpose-built language for multi-party workflows. A Daml **template** defines:
+
+- **Data** — what information the contract holds
+- **Parties** — who can see it (signatories, observers) and who can act on it (controllers)
+- **Choices** — what actions are possible
+
+### A minimal template
+
+```haskell
+template Token
+  with
+    issuer : Party
+    owner  : Party
+    amount : Decimal
+  where
+    signatory issuer, owner  -- both must authorize creation; both always see it
+
+    choice Transfer : ContractId Token
+      with newOwner : Party
+      controller owner           -- only the owner can transfer
+      do
+        create this with owner = newOwner  -- archive old contract, create new one
+```
+
+### Contracts are immutable
+
+Unlike mutable Solidity state, Daml contracts can only be **created** or **archived**. A state change means archiving the old contract and creating a new one.
+
+| Solidity | Daml |
+|----------|------|
+| Modify state in place | Archive old contract, create new one |
+| `balances[addr] = newValue` | `create Token with owner = newOwner` |
+| State history is implicit | State history is explicit via contract events |
+
+### Consuming vs. non-consuming choices
+
+| Type | Effect | Typical use |
+|------|--------|-------------|
+| **Consuming** | Archives the contract | State transitions, transfers |
+| **Non-consuming** | Contract remains active | Read operations, notifications |
+
+## How the four concepts work together
+
+Every Canton transaction involves all four concepts working in sequence:
+
+```mermaid
+sequenceDiagram
+    participant App as Application
+    participant VA as Validator A<br>(hosts Alice)
+    participant Sync as Synchronizer
+    participant VB as Validator B<br>(hosts Bob)
+
+    Note over App,VB: Alice transfers a token to Bob
+
+    App->>VA: 1. Submit command
+    VA->>VA: 2. Execute Daml, create views
+    VA->>Sync: 3. Submit encrypted transaction
+    Sync->>Sync: 4. Order, timestamp
+    Sync->>VA: 5. Deliver Alice's view
+    Sync->>VB: 5. Deliver Bob's view
+    VA->>Sync: 6. Confirmation
+    VB->>Sync: 6. Confirmation
+    Sync->>VA: 7. Commit
+    Sync->>VB: 7. Commit
+```
+
+| Step | Component | Action |
+|------|-----------|--------|
+| 1 | **Application** | Submits command via Ledger API |
+| 2 | **Validator A** | Executes Daml, creates per-party transaction views |
+| 3 | **Synchronizer** | Orders, timestamps, distributes encrypted views |
+| 4 | **Validators** | Each validates only their own view |
+| 5 | **Synchronizer** | Collects confirmations, declares commit |
+| 6 | **Validators** | Store committed contracts locally |
+
+## Summary
+
+| Concept | What it is | Key property |
+|---------|------------|--------------|
+| **Party** | On-ledger identity | Has explicit authorization roles |
+| **Validator** | Node hosting parties | Stores only its parties' data |
+| **Synchronizer** | Coordination layer | Orders without seeing content |
+| **Template** | Smart contract definition | Declares data, parties, and choices |
+| **Contract** | Template instance | Immutable; changes create new contracts |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Architecture deep dive" icon="diagram-project" href="/overview/architecture">
+    See how all the components work together technically.
+  </Card>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    Learn about the public coordination layer.
+  </Card>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    Understand sub-transaction privacy in depth.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Start building on Canton right now.
+  </Card>
+</CardGroup>

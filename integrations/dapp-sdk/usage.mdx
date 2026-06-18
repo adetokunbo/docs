@@ -1,0 +1,430 @@
+---
+title: "Using the Canton dApp SDK in Your Frontend"
+sidebarTitle: "Usage"
+description: "Learn how to connect, sign, execute transactions, and handle real-time events using the Canton dApp SDK in your browser-based application."
+---
+
+The Canton dApp SDK offers two interaction modes: a **high-level SDK API** with typed methods and event handlers (recommended for most applications), and a **low-level Provider API** that follows the [EIP-1193](https://eips.ethereum.org/EIPS/eip-1193) pattern for direct protocol access. The examples on this page show both side-by-side so you can choose the right fit for your integration.
+
+## Setup
+
+Install the package with your preferred package manager:
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install @canton-network/dapp-sdk
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add @canton-network/dapp-sdk
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add @canton-network/dapp-sdk
+    ```
+  </Tab>
+</Tabs>
+
+### Import and initialise
+
+Call `sdk.init()` once early in your app lifecycle (for example, on component mount). Initialisation registers wallet adapters and attempts to restore a previously active session — without opening the wallet picker.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    import * as sdk from '@canton-network/dapp-sdk'
+
+    // On app mount
+    await sdk.init()
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    // Access the injected provider directly
+    const provider = window.canton
+    ```
+  </Tab>
+</Tabs>
+
+To register additional wallet adapters (such as WalletConnect or a custom remote gateway), see [Adapter Registration](/integrations/dapp-sdk/wallet-provider).
+
+---
+
+## Request–response methods
+
+### Connect to a wallet
+
+Opens the wallet picker and initiates an authentication flow if the user is not already connected.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    await sdk.init() // optional if already called
+    const result = await sdk.connect()
+    console.log(result.isConnected) // true if connected
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const result = await provider.request<ConnectResult>({ method: 'connect' })
+    console.log(result.isConnected)
+    ```
+  </Tab>
+</Tabs>
+
+### Disconnect
+
+Closes the active session between the dApp and the wallet.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    await sdk.disconnect()
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    await provider.request({ method: 'disconnect' })
+    ```
+  </Tab>
+</Tabs>
+
+### Check connection status
+
+Returns connection and session details without triggering a login flow.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    sdk.status()
+      .then((result) => {
+        const label = result.connection.isConnected ? 'connected' : 'disconnected'
+        setStatus(label)
+      })
+      .catch(() => setStatus('disconnected'))
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    provider
+      .request<StatusEvent>({ method: 'status' })
+      .then((result) => {
+        setStatus(result.connection.isConnected ? 'connected' : 'disconnected')
+      })
+      .catch(() => setStatus('disconnected'))
+    ```
+  </Tab>
+</Tabs>
+
+### Check if connected (without login)
+
+Checks whether the user is connected without triggering the login flow.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const result = await sdk.isConnected()
+    console.log(result.isConnected)
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const result = await provider.request<ConnectResult>({ method: 'isConnected' })
+    console.log(result.isConnected)
+    ```
+  </Tab>
+</Tabs>
+
+### Get the active network
+
+Retrieves details about the Canton network the user is connected to.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const network = await sdk.getActiveNetwork()
+    console.log(network.networkId) // e.g. 'canton:da-mainnet'
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const network = await provider.request<Network>({ method: 'getActiveNetwork' })
+    console.log(network.networkId)
+    ```
+  </Tab>
+</Tabs>
+
+### List accounts
+
+Lists all accounts (Canton parties) the user has access to in the connected wallet.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const accounts = await sdk.listAccounts()
+    console.log(accounts)
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const accounts = await provider.request<Account[]>({ method: 'listAccounts' })
+    console.log(accounts)
+    ```
+  </Tab>
+</Tabs>
+
+### Get the primary account
+
+Returns the account currently set as primary by the user.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const account = await sdk.getPrimaryAccount()
+    console.log(account.partyId)
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const account = await provider.request<Account>({ method: 'getPrimaryAccount' })
+    console.log(account.partyId)
+    ```
+  </Tab>
+</Tabs>
+
+### Sign a message
+
+Signs an arbitrary string using the primary account's private key.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const signature = await sdk.signMessage('Hello, Canton!')
+    console.log(signature)
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const signature = await provider.request<string>({
+      method: 'signMessage',
+      params: { message: 'Hello, Canton!' },
+    })
+    console.log(signature)
+    ```
+  </Tab>
+</Tabs>
+
+### Execute a Daml transaction
+
+Prepares a Daml command, routes it to the user's wallet for signing, and submits it to the ledger. The wallet's approval UI is shown automatically.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    // Build the command
+    const createPingCommand = (party: string) => ({
+      commands: [
+        {
+          CreateCommand: {
+            templateId: '#AdminWorkflows:Canton.Internal.Ping:Ping',
+            createArguments: {
+              id: `my-test-${new Date().getTime()}`,
+              initiator: party,
+              responder: party,
+            },
+          },
+        },
+      ],
+    })
+
+    // Get the user's primary party
+    const primaryParty = (await sdk.listAccounts()).find((a) => a.primary)?.partyId
+
+    // Submit — the user sees a signing prompt in their wallet
+    await sdk.prepareExecute(createPingCommand(primaryParty!))
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const createPingCommand = (party: string) => ({
+      commands: [
+        {
+          CreateCommand: {
+            templateId: '#AdminWorkflows:Canton.Internal.Ping:Ping',
+            createArguments: {
+              id: `my-test-${new Date().getTime()}`,
+              initiator: party,
+              responder: party,
+            },
+          },
+        },
+      ],
+    })
+
+    const accounts = await provider.request<Account[]>({ method: 'listAccounts' })
+    const primaryParty = accounts.find((a) => a.primary)?.partyId
+
+    await provider.request({
+      method: 'prepareExecute',
+      params: createPingCommand(primaryParty!),
+    })
+    ```
+  </Tab>
+</Tabs>
+
+### Call the Ledger API directly
+
+Proxies an authenticated request to the Canton JSON Ledger API through the user's wallet session.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const response = await sdk.ledgerApi({
+      requestMethod: 'GET',
+      resource: '/v2/version',
+    })
+    console.log(JSON.parse(response.response))
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const response = await provider.request<LedgerApiResponse>({
+      method: 'ledgerApi',
+      params: { requestMethod: 'GET', resource: '/v2/version' },
+    })
+    console.log(JSON.parse(response.response))
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Events
+
+Subscribe to wallet events to keep your UI in sync with connection and account changes.
+
+### Connection status changes
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    sdk.onStatusChanged((status) => {
+      console.log('Connected:', status.connection.isConnected)
+    })
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    provider.on('statusChanged', (status: StatusEvent) => {
+      console.log('Connected:', status.connection.isConnected)
+    })
+    ```
+  </Tab>
+</Tabs>
+
+### Account changes
+
+Fires when accounts are added, removed, or when the primary account changes.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    sdk.onAccountsChanged((accounts) => {
+      const primary = accounts.find((a) => a.primary)
+      console.log('Primary account:', primary?.partyId)
+    })
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    provider.on('accountsChanged', (accounts: Account[]) => {
+      const primary = accounts.find((a) => a.primary)
+      console.log('Primary account:', primary?.partyId)
+    })
+    ```
+  </Tab>
+</Tabs>
+
+### Transaction lifecycle changes
+
+Fires at each stage of a `prepareExecute` transaction: `pending`, `signed`, `executed`, or `failed`.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    sdk.onTxChanged((tx) => {
+      console.log('Transaction status:', tx.status)
+      if (tx.status === 'executed') {
+        console.log('Update ID:', tx.payload.updateId)
+      }
+    })
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    provider.on('txChanged', (tx: TxChangedEvent) => {
+      console.log('Transaction status:', tx.status)
+      if (tx.status === 'executed') {
+        console.log('Update ID:', tx.payload.updateId)
+      }
+    })
+    ```
+  </Tab>
+</Tabs>
+
+### Removing event listeners
+
+Always remove listeners when a component unmounts to prevent memory leaks.
+
+<Tabs>
+  <Tab title="dApp SDK">
+    ```typescript
+    const handleStatus = (status) => console.log(status)
+
+    sdk.onStatusChanged(handleStatus)   // subscribe
+    sdk.offStatusChanged(handleStatus)  // unsubscribe on cleanup
+    ```
+  </Tab>
+  <Tab title="Provider API">
+    ```typescript
+    const handleStatus = (status: StatusEvent) => console.log(status)
+
+    provider.on('statusChanged', handleStatus)
+    provider.removeListener('statusChanged', handleStatus)
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Accessing the underlying provider
+
+Use `sdk.getConnectedProvider()` to get the raw CIP-103 provider for the active session. Returns `null` if not connected.
+
+```typescript
+const provider = sdk.getConnectedProvider()
+if (!provider) {
+  // Not connected — call sdk.connect() first
+  return
+}
+
+const status = await provider.request({ method: 'status' })
+console.log(status.connection.isConnected)
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Adapter Registration" icon="plug" href="/integrations/dapp-sdk/wallet-provider">
+  Register custom adapters including WalletConnect and remote gateways.
+</Card>
+
+<Card title="Best Practices" icon="shield-check" href="/integrations/dapp-sdk/best-practices">
+  Production patterns for session handling, error recovery, and UX.
+</Card>
+
+</CardGroup>

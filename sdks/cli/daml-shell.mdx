@@ -1,0 +1,233 @@
+---
+title: "Daml Shell: Interactive Ledger Exploration"
+sidebarTitle: "Daml Shell"
+description: "Use Daml Shell to interactively query, filter, and debug Canton ledger contract and transaction data stored in a PQS PostgreSQL database."
+---
+
+Daml Shell is an interactive terminal for inspecting and debugging the Canton ledger. It connects to the PostgreSQL database populated by a running [PQS (Participant Query Store)](/sdks/tools/pqs) instance and lets you browse contracts, transactions, and exercises without writing raw SQL. You launch it with `dpm daml-shell`.
+
+## Architecture
+
+Daml Shell is a client to the PQS database. It does not connect directly to the Canton participant — it reads the data that PQS has already projected from the ledger's transaction stream:
+
+```mermaid
+flowchart LR
+  PQS  --> |"Ledger API (gRPC)"| Participant["Canton Participant"]
+  PQS["PQS"] --> |"DML (JDBC)"| PG
+  Shell["Daml Shell"] -.-> |"SQL (JDBC)"| PG[("PostgreSQL")]
+```
+
+Daml Shell is compatible with PQS version 0.6.12 and later.
+
+## Installation
+
+Daml Shell is available as a Java JAR and as a Docker image.
+
+| Source | Location |
+|---|---|
+| Docker Registry | `europe-docker.pkg.dev/da-images/public/docker/daml-shell` |
+| Browse UI | [Google Artifact Registry](https://console.cloud.google.com/artifacts/docker/da-images/europe/public/docker%2Fdaml-shell) |
+
+You can also launch it through `dpm`:
+
+```bash
+dpm daml-shell
+```
+
+To run the JAR directly (requires Java 17+):
+
+```bash
+java -jar daml-shell.jar \
+  --postgres-host localhost \
+  --postgres-port 5432 \
+  --postgres-username postgres \
+  --postgres-password secret \
+  --postgres-database pqs
+```
+
+To run the Docker image:
+
+```bash
+docker run --interactive --tty \
+  europe-docker.pkg.dev/da-images/public/docker/daml-shell:<version-tag>
+```
+
+<Note>
+The Docker image requires the `--interactive` and `--tty` flags because Daml Shell is an interactive terminal application.
+</Note>
+
+## Connecting to a PQS Database
+
+You can pass connection parameters at startup via command-line arguments, environment variables, or a HOCON config file. To connect interactively after starting the shell, use the `connect` command with a JDBC URL:
+
+```
+connect jdbc:postgresql://localhost:5432/pqs?user=postgres&password=secret
+```
+
+The status bar at the bottom shows the connected status, the current session offset range, and the total datastore offset range.
+
+## Querying Contract Data
+
+### Navigating Offsets
+
+Move to different offsets using the `go` command (an alias for `set latest`):
+
+```
+go end           # Jump to the latest offset
+go start         # Jump to the earliest offset
+go -2            # Go back two offsets
+go +5            # Go forward five offsets
+go forward       # Alias for go +1
+```
+
+Summarize the changes at the current offset:
+
+```
+net-changes
+```
+
+### Contract Summaries
+
+Use `active`, `archives`, `creates`, and `exercises` without arguments to see payload counts grouped by fully qualified template name:
+
+```
+active
+archives
+creates
+exercises
+```
+
+### Querying by Template Name
+
+Provide a fully qualified name (FQN) to list all payloads for a specific template:
+
+```
+active Licensing.License:License
+```
+
+To include the package name:
+
+```
+active my-package:Licensing.License:License
+```
+
+If you omit the package name, Daml Shell returns payloads from all packages that have a matching template name.
+
+### Looking Up a Contract by ID
+
+```
+contract 0012ab34cd...
+```
+
+The contract ID can include the wildcard character (`…`) from tab completion. Daml Shell expands it to any matching ID.
+
+Compare two contracts using a diff-style output:
+
+```
+compare-contracts 0012ab34cd… 0056ef78gh…
+```
+
+### Looking Up a Transaction
+
+Look up a transaction by ID or by offset:
+
+```
+transaction <transaction-id>
+transaction at <offset>
+```
+
+The `transaction` command shows contracts created, contracts archived, and choices exercised within the transaction, along with event IDs, contract IDs, and package names.
+
+### Looking Up an Exercise
+
+Look up exercise counts by FQN:
+
+```
+exercises Licensing.License:License:Renew
+```
+
+Look up a specific exercise by event ID:
+
+```
+exercise <event-id>
+```
+
+## Filtering with `where` Clauses
+
+Refine your queries using `where` clauses on contract payload fields. The syntax is SQL-like:
+
+```
+active Licensing.License:License where owner like 'Alice%'
+```
+
+```
+active Licensing.License:License where expiresAt::timestamp < '2025-01-01T00:00:00Z'
+```
+
+```
+active Licensing.License:License where value.amount::numeric > 1000
+```
+
+Supported operators: `=`, `!=`, `>`, `>=`, `<`, `<=`, `like`
+
+Logical operators: `and`, `or` (use parentheses to group conditions)
+
+Type casting with `::`: `numeric`, `timestamp`, `text`
+
+Use dot notation to access nested fields: `parent.child.value`
+
+## Exporting Query Output
+
+Convert tabular output to CSV by piping through the `csv` filter:
+
+```
+active Licensing.License:License | csv
+```
+
+Write output to a file:
+
+```
+active Licensing.License:License | csv | export /tmp/licenses.csv
+```
+
+## Configuration Options
+
+Daml Shell reads configuration from (in priority order): HOCON file (`--config`), command-line arguments, Java system properties, environment variables, and interactive `set` commands.
+
+Key parameters:
+
+| Parameter | Description | Default |
+|---|---|---|
+| `--postgres-host` | PostgreSQL host | `localhost` |
+| `--postgres-port` | PostgreSQL port | `5432` |
+| `--postgres-username` | PostgreSQL username | `postgres` |
+| `--postgres-password` | PostgreSQL password | none |
+| `--postgres-database` | PostgreSQL database | `postgres` |
+| `--postgres-schema` | PostgreSQL schema | `public` |
+| `--connect` | Auto-connect on startup | false |
+| `--disable-color` | Disable ANSI color output | false |
+
+Adjust settings interactively with the `set` command once the shell is running:
+
+```
+set identifier-hash-length 15
+set identifier-hash-length full
+```
+
+Type `help set` to see all configurable settings.
+
+## Troubleshooting
+
+**No archived contracts visible** — PQS may have been seeded from the ACS snapshot, which does not include historical events. Restart PQS with `--pipeline-ledger-start Genesis` and `--pipeline-datasource TransactionStream` to ingest full history.
+
+**No choices visible** — Choices are only stored when PQS uses `--pipeline-datasource TransactionTreeStream`.
+
+**No interface views visible** — Interface views require `--pipeline-datasource TransactionStream` (not `TransactionTreeStream`).
+
+**All contracts show the same offset** — Usually caused by a PQS re-seed from ACS. See the archived contracts note above.
+
+## Related Pages
+
+- [PQS (Participant Query Store)](/sdks/tools/pqs) — The service that populates the database Daml Shell reads from
+- [dpm CLI reference](/sdks/cli/dpm) — `dpm daml-shell` command
+- [Canton community forum](https://forum.canton.network/) — Ask questions and submit feature requests

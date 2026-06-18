@@ -1,0 +1,285 @@
+---
+title: "Installing the Daml SDK for Canton Development"
+sidebarTitle: "Installing SDK"
+description: "Choose and install a Daml SDK version compatible with the current Splice release to build and test Canton Network applications locally."
+---
+
+Before you can write Daml smart contracts or test your application against a local Canton environment, you need a compatible Daml SDK installation. This page explains how to pick the right SDK version, install it, and verify your setup. The entire process takes about five minutes on a machine with a working internet connection.
+
+---
+
+## How SDK Versioning Works with Splice
+
+The Daml SDK and the Splice release (which includes the Canton runtime used by validators) follow a shared major-and-minor version scheme. You do not need to install the exact SDK version used to build Splice—`.dar` files produced by any 3.x SDK are generally compatible with the Canton version in the same Splice release family.
+
+**The rule:** install the most recent stable Daml SDK release that shares the same **major and minor version** as the Canton version in your Splice release.
+
+For example, if the Canton version in your Splice release is `3.2.x`, install the latest stable `3.2.x` Daml SDK. This ensures you benefit from the most recent SDK bug fixes and features while staying wire-compatible with the Canton runtime on the network.
+
+<Note>
+If you are testing your application's interaction with a real validator node, use the Canton version that ships in the Splice release you are targeting. This is automatically the case when you deploy a validator using the standard validator deployment instructions.
+</Note>
+
+---
+
+## Prerequisites
+
+Before installing the Daml SDK, confirm these items:
+
+- **Java 17 or 21** — the Daml SDK requires Java. Java 22 and above are not currently supported.
+- **Bash or zsh shell** — the installer is a shell script.
+- **Internet access** — the installer downloads components from GitHub.
+
+Check your Java version:
+
+```bash
+java -version
+```
+
+If you see `17.x` or `21.x`, you are ready. If you see `22.x` or higher, switch to a supported version using a version manager such as SDKMAN or asdf.
+
+---
+
+## Step 1: Find the Compatible SDK Version
+
+<Steps>
+  <Step title="Identify your Splice release version">
+    Check the [canton.foundation/sv-network-status](https://canton.foundation/sv-network-status/) page for the current network version, or look at the `IMAGE_TAG` value in the cn-quickstart repository's configuration.
+  </Step>
+  <Step title="Identify the Canton version in your Splice release">
+    The Splice release notes list the Canton runtime version it includes. Note the major and minor version (for example, `3.2`).
+  </Step>
+  <Step title="Find the latest stable SDK with the same major and minor version">
+    Browse [GitHub releases for the Daml SDK](https://github.com/digital-asset/daml/releases) and identify the most recent stable release tagged `3.2.x` (replacing `3.2` with your actual major and minor version).
+  </Step>
+</Steps>
+
+---
+
+## Step 2: Install the Daml SDK
+
+Run the official installer script, substituting `<version>` with the version you identified above:
+
+```bash
+curl -sSL https://get.daml.com/ | sh -s <version>
+```
+
+For example, to install SDK version `3.2.1`:
+
+```bash
+curl -sSL https://get.daml.com/ | sh -s 3.2.1
+```
+
+The installer:
+1. Downloads the SDK archive for your platform.
+2. Extracts it to `~/.daml/sdk/<version>/`.
+3. Adds the `daml` command to your PATH via `~/.daml/bin`.
+
+---
+
+## Step 3: Verify the Installation
+
+Open a new terminal session (or reload your shell profile) and confirm the SDK installed correctly:
+
+```bash
+daml version
+```
+
+You should see output listing the installed version. Also verify that `dpm`—the Daml Package Manager—is available:
+
+```bash
+dpm --version
+```
+
+<Tip>
+If your shell does not find `daml` or `dpm` after installation, add `~/.daml/bin` to your `PATH`:
+
+```bash
+export PATH="$HOME/.daml/bin:$PATH"
+```
+
+Add this line to your `~/.bashrc` or `~/.zshrc` so it persists across sessions.
+</Tip>
+
+---
+
+## Step 4: Set the SDK Version in Your Project
+
+Pin the SDK version in your project's `daml.yaml` file so that everyone on your team uses the same version:
+
+```yaml
+sdk-version: 3.2.1
+name: my-canton-app
+version: 1.0.0
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
+```
+
+When you run `daml build` or `dpm build` in this directory, the tooling automatically uses the pinned version.
+
+---
+
+## Managing Multiple SDK Versions
+
+You can install multiple SDK versions side by side. The `daml` tool uses the version pinned in `daml.yaml` for project-level commands, and the default version for global commands.
+
+**List installed versions:**
+
+```bash
+daml version
+```
+
+**Switch the default global version:**
+
+```bash
+daml install <version> --set-default
+```
+
+**Install a version without switching the default:**
+
+```bash
+daml install <version>
+```
+
+---
+
+## Using the SDK with LocalNet
+
+Once the SDK is installed, you can spin up a local Canton environment for development using the LocalNet tooling bundled in each Splice release.
+
+<Steps>
+  <Step title="Download the Splice release bundle">
+    Download the bundle for your target network from the Splice GitHub releases and extract it:
+
+    ```bash
+    tar xzvf <version>_splice-node.tar.gz
+    ```
+
+    The Docker Compose files for LocalNet are in `splice-node/docker-compose/localnet`.
+  </Step>
+  <Step title="Set environment variables">
+    Export the two required environment variables:
+
+    ```bash
+    export LOCALNET_DIR=$PWD/splice-node/docker-compose/localnet
+    export IMAGE_TAG=<version>
+    ```
+  </Step>
+  <Step title="Start LocalNet">
+    ```bash
+    docker compose -f $LOCALNET_DIR/compose.yaml up -d
+    ```
+
+    LocalNet starts three validators (app-provider, app-user, and sv), a PostgreSQL database, and web UIs for the wallet, Super Validator, and Scan interfaces.
+  </Step>
+  <Step title="Build and upload your Daml package">
+    From your project directory, compile your Daml code and upload the DAR to your local validator:
+
+    ```bash
+    dpm build
+    curl -X POST http://localhost:5002/v2/packages \
+      -F "dar=@.build/your-package.dar"
+    ```
+  </Step>
+</Steps>
+
+---
+
+## LocalNet Ports Reference
+
+LocalNet follows a port numbering pattern based on validator role. The default database port is **5432**. All other ports are formed by prefixing a two-digit role code to a shared suffix.
+
+| Role | Role prefix | Example: Ledger API (suffix 901) |
+|------|------------|----------------------------------|
+| Super Validator (sv) | `4` | `4901` |
+| App Provider | `3` | `3901` |
+| App User | `2` | `2901` |
+
+| Port suffix | Service |
+|-------------|---------|
+| `900` | Canton HTTP health check |
+| `901` | Participant Ledger API |
+| `902` | Participant Admin API |
+| `903` | Validator Admin API |
+| `961` | Canton gRPC health check |
+| `975` | Participant JSON API |
+
+**Web UI ports:**
+
+| UI | Port |
+|----|------|
+| App User Wallet | `2000` |
+| App Provider Wallet | `3000` |
+| Super Validator Web UI | `4000` |
+| Scan Web UI | `4000` (same host, different path) |
+
+---
+
+## Troubleshooting the Installation
+
+<AccordionGroup>
+
+<Accordion title="The daml command is not found after installation">
+The installer adds `~/.daml/bin` to your PATH, but your current shell session may not have picked up the change.
+
+```bash
+# Reload your shell profile
+source ~/.bashrc   # or ~/.zshrc on Mac
+
+# Or add the path explicitly for this session
+export PATH="$HOME/.daml/bin:$PATH"
+```
+</Accordion>
+
+<Accordion title="Java version error during SDK install or build">
+The Daml SDK requires Java 17 or 21. If you have Java 22+ installed, the SDK may fail to start.
+
+```bash
+# Check current Java version
+java -version
+
+# Use SDKMAN to install and switch to Java 21
+sdk install java 21.0.3-tem
+sdk use java 21.0.3-tem
+```
+</Accordion>
+
+<Accordion title="dpm build fails with a version mismatch">
+If the SDK version in your `daml.yaml` is not installed locally, the build will fail.
+
+```bash
+# Install the exact version pinned in daml.yaml
+daml install $(grep 'sdk-version' daml.yaml | awk '{print $2}')
+```
+</Accordion>
+
+<Accordion title="LocalNet containers fail to start">
+LocalNet requires at least 8 GB of Docker memory and 4 CPU cores. Check your Docker Desktop resource settings, or for Colima:
+
+```bash
+colima stop
+colima start --memory 8 --cpu 4
+```
+
+Then retry starting LocalNet.
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Global Synchronizer Overview" icon="globe" href="/global-synchronizer/overview">
+  Understand the network you are building on before you deploy.
+</Card>
+
+<Card title="Validator Roles" icon="user-gear" href="/global-synchronizer/validator-roles">
+  Learn what running a validator involves so you can plan your operations.
+</Card>
+
+</CardGroup>

@@ -1,0 +1,198 @@
+---
+title: "Canton Console CLI Reference"
+sidebarTitle: "Canton Console"
+description: "Use the Canton Console Scala REPL to manage nodes, administer topology, allocate parties, upload packages, and automate operations via scripts."
+---
+
+The Canton Console is an interactive Scala REPL that connects to Canton nodes for administration, debugging, and automation. It provides direct access to participant, sequencer, and mediator operations through a typed API. You use it when you need to do things that the Ledger API does not cover — topology management, key rotation, synchronizer connections, or detailed health inspection.
+
+<Note>
+For operational guidance on node setup, party management, and topology administration, see the [Canton Console reference under Global Synchronizer](/global-synchronizer/console/overview). This page focuses on the Console as a developer-facing tool.
+</Note>
+
+## What You Can Do With the Console
+
+- **Party management** — Create parties, list hosted parties, manage party-to-participant mappings
+- **Package management** — Upload DAR files, inspect deployed packages, check package dependencies
+- **Synchronizer connections** — Connect participants to synchronizers, list connections, manage reconnection
+- **Topology management** — View and modify topology state: key rotations, namespace delegations, party allocations
+- **Health monitoring** — Check node status, view active connections, inspect processing queues
+- **Debugging** — Inspect transaction trees, check conflict states, trace command processing
+
+## Running the Console
+
+### Embedded Console (Canton Process)
+
+When you start Canton with a configuration file, the Console starts automatically:
+
+```bash
+canton --config my-config.conf
+```
+
+The Console prompt appears after the node finishes initializing. Node references (`participant`, `sequencer`, `mediator`) are pre-bound based on your configuration.
+
+### Connecting to a Running Sandbox
+
+After starting `dpm sandbox`, connect a Console in a separate terminal:
+
+```bash
+dpm canton-console
+```
+
+You will see the Canton banner and an `@` prompt:
+
+```
+   _____            _
+  / ____|          | |
+ | |     __ _ _ __ | |_ ___  _ __
+ | |    / _` | '_ \| __/ _ \| '_ \
+ | |___| (_| | | | | || (_) | | | |
+  \_____\__,_|_| |_|\__\___/|_| |_|
+
+  Welcome to Canton!
+  Type `help` to get started. `exit` to leave.
+
+@
+```
+
+Type `exit` to quit the session.
+
+### Remote Console
+
+Connect a Console to a node running on another machine:
+
+```bash
+canton remote-console --host localhost --port 2902
+```
+
+This is useful for managing staging or production nodes without SSH access.
+
+## Node References
+
+The Console organizes operations by node type. Each node exposes a different set of commands.
+
+**Validator (participant)** — The most commonly used reference. Handles party management, package uploads, ledger operations, and synchronizer connections:
+
+```scala
+// List parties hosted on this participant
+participant.parties.list()
+
+// Allocate a new party
+participant.parties.allocate("Alice")
+
+// Upload a DAR file
+participant.dars.upload("path/to/my-contracts.dar")
+
+// List loaded DARs
+participant.dars.list()
+
+// Connect to a synchronizer
+participant.synchronizers.connect("global-synchronizer", "https://sequencer.example.com")
+```
+
+**Sequencer node** — Manages message ordering for a synchronizer:
+
+```scala
+sequencer.health.status()
+sequencer.keys.list()
+```
+
+**Mediator node** — Handles transaction confirmation for a synchronizer:
+
+```scala
+mediator.health.status()
+```
+
+## Common Developer Operations
+
+### Allocate a Party
+
+```scala
+val alice = participant.parties.allocate("Alice")
+println(alice.party)
+```
+
+### Upload a DAR
+
+```scala
+participant.dars.upload("./my-contracts/target/my-contracts-0.0.1.dar")
+```
+
+### Check Node Health
+
+```scala
+health.status()
+health.help("status")
+```
+
+### List Known Packages
+
+```scala
+participant.packages.list()
+```
+
+### Inspect Topology
+
+```scala
+// List all party-to-participant mappings
+participant.topology.party_to_participant_mappings.list()
+```
+
+## Tab Completion
+
+The Console provides tab completion for discovering available commands. Type a node reference followed by `.`, then press Tab:
+
+```
+participant.<TAB>
+  dars    synchronizers    health    id    keys    parties    topology    ...
+```
+
+This is the fastest way to explore the API without referring to documentation.
+
+## Built-in Help
+
+The Console has built-in documentation. Use the `help` command for top-level commands:
+
+```scala
+help
+```
+
+Access object-level help by invoking `.help()` on any reference:
+
+```scala
+health.help
+participant.parties.help
+participant.parties.help("allocate")
+```
+
+## Scripting
+
+Load and run Scala scripts for repeatable operations:
+
+```bash
+canton --config my-config.conf --bootstrap my-setup-script.canton
+```
+
+Scripts have access to the same node references and APIs as the interactive Console. Common uses include:
+
+- Automated party setup for test environments
+- Topology configuration for multi-node deployments
+- Periodic health check routines
+- Data export scripts for auditing
+
+A basic bootstrap script looks like:
+
+```scala
+// my-setup-script.canton
+val alice = participant.parties.allocate("Alice")
+val bob   = participant.parties.allocate("Bob")
+participant.dars.upload("./target/my-app.dar")
+println(s"Setup complete. Alice: ${alice.party}, Bob: ${bob.party}")
+```
+
+## Related Pages
+
+- [Global Synchronizer introduction](/global-synchronizer/overview) — Operational context for Console use
+- [Canton Console operational reference](/global-synchronizer/console/overview) — Full command surface for operators
+- [Sandbox](/sdks/tools/sandbox) — Connect the Console to a local sandbox during development
+- [Admin API](/sdks/api/admin-api) — The underlying API the Console wraps

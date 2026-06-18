@@ -1,0 +1,183 @@
+---
+title: "Deploying Smart Contract Upgrades to Production"
+sidebarTitle: "Deploying Upgrades"
+description: "Deploy Daml package upgrades across environments, coordinate with counterparties, and plan for rollback if needed."
+---
+
+Deploying an upgrade means getting the newer version packages onto all relevant validators and transitioning workflows from the current version to the new one. The distributed nature of Canton means you can't just flip a switch — you need to coordinate across organizations while keeping existing workflows running. This page covers the deployment sequence, counterparty coordination, contract migration strategies, and rollback planning.
+
+Throughout this guide, the current version is **v1** and the new version is **v2**.
+
+## Deployment Sequence
+
+<Steps>
+  <Step title="Upload v2 DAR to your own validator">
+    Upload the v2 package to your participant node. This doesn't affect other organizations yet.
+
+    ```bash
+    curl -X POST "https://<your-ledger-api>/v2/packages" \
+      -H "Authorization: Bearer <your-token>" \
+      -H "Content-Type: application/octet-stream" \
+      --data-binary @.daml/dist/your-app-2.0.0.dar
+    ```
+  </Step>
+  <Step title="Distribute v2 DAR to counterparties">
+    Share the v2 DAR file with app users and other organizations. They need to upload it to their validators before v2 workflows can span multiple parties. Provide clear upload instructions and a deadline.
+  </Step>
+  <Step title="Update backends to use v2">
+    Point your backend's Ledger API client at the v2 package. New contracts are now created with v2. Existing v1 contracts remain usable.
+
+    Note: your backend may need to handle both v1 and v2 contracts during the transition period to minimize downtime.
+  </Step>
+  <Step title="Migrate existing contracts (if needed)">
+    For contracts that need v2 data or behavior, run migration automation that exercises upgrade choices to archive v1 contracts and create v2 replacements. See [Contract Migration Strategies](#contract-migration-strategies) below.
+  </Step>
+  <Step title="Set a switch-over date">
+    Publish a target date for all parties to complete the transition. After this date, v1 workflows may be decommissioned.
+  </Step>
+  <Step title="Vet the new package at the switch-over date">
+    At the target date, all parties complete the transition by vetting the v2 package. After vetting, v1 workflows can be decommissioned by unvetting the v1 packages.
+  </Step>
+  <Step title="Unvet v1 (optional)">
+    Once all v1 contracts have been archived or migrated and the transition window has passed, unvet the v1 package to finalize the upgrade.
+  </Step>
+</Steps>
+
+## Coordinating with Counterparties
+
+Uncoordinated transitions to v2 workflows can cause command submission failures that leave workflows stuck. Common failure scenarios include:
+
+<Accordion title="Daml model version mismatch">
+A command referencing v2 workflows fails if a stakeholder's participant node lacks the required v2 package or the v2 package is not vetted. In this situation, the v1 version will be used if it remains vetted. This is why you maintain both during the transition.
+</Accordion>
+
+<Accordion title="Explicit disclosure conflicts">
+When a v2 contract is used in explicit disclosure, a command referencing it fails if the submitting party's participant node lacks the required v2 package — even if all stakeholders of the disclosed contract have uploaded v2.
+</Accordion>
+
+To avoid these issues, communicate the upgrade timeline clearly:
+
+- Distribute the v2 DAR file well before the switch-over date
+- Provide step-by-step instructions for uploading and vetting the DAR
+- Give organizations enough time to test their own backends against v2
+- Confirm readiness from each counterparty before exercising v2-only workflows
+- Establish a rollback plan in case a counterparty cannot complete the upgrade in time
+
+## Contract Migration Strategies
+
+Not all contracts need explicit migration. Contract archival in Daml can happen through several paths:
+
+| Strategy | When to use |
+|---|---|
+| **Natural lifecycle** | The contract represents a business entity whose lifecycle has naturally ended (for example, a loan fully repaid). No explicit migration needed. |
+| **Organic migration** | When modifying an entity requires archiving and recreating the contract, create the new version using v2. Migration happens naturally over time. |
+| **Explicit upgrade choice** | For contracts that need v2 data immediately, add a consuming `Upgrade` choice to v1 and run automation to exercise it. |
+
+For backward-incompatible changes that require v1 contracts to become v2 contracts:
+
+1. Add a consuming `Upgrade` choice to the v1 template that archives the old contract and creates a v2 instance:
+
+```haskell
+-- In the v1 template (before upgrading):
+choice License_UpgradeToV2 : ContractId NewLicense
+  with
+    newExpiry : Optional Date
+  controller provider
+  do
+    create NewLicense with
+      provider   = provider
+      user       = user
+      licenseNum = licenseNum
+      expiryDate = newExpiry
+```
+
+2. Where necessary, provide reference data (such as default values) for the `Upgrade` choice via additional choice arguments.
+
+3. Use backend automation to iterate through the ACS and exercise the `Upgrade` choice on each contract:
+
+```java
+// Fetch all v1 contracts from PQS
+List<Contract<License>> v1Licenses = damlRepository.findAllActiveLicenses().join();
+
+for (Contract<License> license : v1Licenses) {
+    License_UpgradeToV2 upgradeChoice = new License_UpgradeToV2(
+        Optional.empty()  // newExpiry — use default for all existing contracts
+    );
+    ledger.exerciseAndGetResult(
+        license.contractId,
+        upgradeChoice,
+        "upgrade-" + license.contractId.getContractId
+    ).join();
+}
+```
+
+## Rollback Strategies
+
+Plan your rollback strategy before you start the deployment. The right approach depends on whether v2 contracts with new fields have been created yet.
+
+<Tabs>
+  <Tab title="Rollback by unvetting">
+    For upgrades that do not modify the types of existing templates and choices, roll back by unvetting the v2 DAR package. Use this approach if no contracts have been created with v2.
+
+    ```bash
+    # Unvet the v2 package (reverts to using v1)
+    curl -X DELETE "https://<your-ledger-api>/v2/packages/<v2-package-id>/vetting" \
+      -H "Authorization: Bearer <your-token>"
+    ```
+  </Tab>
+  <Tab title="Rollback by roll-forward">
+    If v2 contracts with non-`None` optional fields have been created, rollback by unvetting won't work — v1 code cannot read those contracts. Instead:
+
+    1. Publish a v3 version that disregards the newly added fields.
+    2. Introduce a `Downgrade` choice that resets newly added fields to `None`.
+    3. Use backend automation to iterate through the ACS and invoke the `Downgrade` choice.
+
+    To avoid complex roll-forward rollbacks in the future, consider splitting upgrades into two steps:
+    1. An upgrade that adds new fields but doesn't use them (no rollback needed).
+    2. A separate upgrade that modifies choice implementations to use the new fields (can be unvetted if an issue arises).
+  </Tab>
+</Tabs>
+
+## Environment-by-Environment Rollout
+
+Apply the standard [deployment progression](/appdev/deployment/deployment-progression) to your upgrade:
+
+| Environment | What to validate |
+|---|---|
+| **LocalNet** | Test the full upgrade cycle locally: upload v1, create contracts, upload v2, verify cross-version behavior, run migration automation. |
+| **DevNet** | Deploy the upgrade with a real counterparty. Verify that DAR distribution and mixed-version operation work across validators. |
+| **TestNet** | Run through the complete upgrade process including the coordinated switch-over date. This rehearsal catches coordination issues before MainNet. |
+| **MainNet** | Execute the upgrade plan with real counterparties and real contracts. |
+
+<Note>
+Maintain nodes on DevNet, TestNet, and MainNet simultaneously. By rehearsing the upgrade process on lower environments first, you substantially reduce the risk of issues during the MainNet deployment.
+</Note>
+
+## Upgrade Deployment Checklist
+
+Before starting the upgrade deployment:
+
+- [ ] v2 DAR passes `dpm upgrade-check` and type-level compatibility CI
+- [ ] Workflow-level tests pass with both v1 and v2 DARs loaded
+- [ ] Backend handles both v1 and v2 contracts during the transition
+- [ ] Migration automation tested on a realistic data set
+- [ ] Counterparty communication sent with DAR file and upload instructions
+- [ ] Rollback plan documented (unvet or roll-forward)
+- [ ] Switch-over date published and agreed by all parties
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Testing Upgrades" icon="vial" href="/appdev/upgrades/testing-upgrades">
+    Verify upgrade paths before deployment.
+  </Card>
+  <Card title="Writing Upgrades" icon="pen" href="/appdev/upgrades/writing-upgrades">
+    Create your first v2 package with compatible changes.
+  </Card>
+  <Card title="Deployment Progression" icon="rocket" href="/appdev/deployment/deployment-progression">
+    General environment promotion strategy from LocalNet to MainNet.
+  </Card>
+  <Card title="Upgrades Overview" icon="book" href="/appdev/upgrades/overview">
+    The upgrade model, compatibility rules, and when to use SCU.
+  </Card>
+</CardGroup>

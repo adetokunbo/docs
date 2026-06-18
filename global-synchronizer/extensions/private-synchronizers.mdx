@@ -1,0 +1,125 @@
+---
+title: "Private Synchronizers for Enterprise Deployments"
+sidebarTitle: "Private Synchronizers"
+description: "Run private extension synchronizers alongside the Global Synchronizer for workloads that require dedicated privacy, performance, or governance controls."
+---
+
+Private synchronizers — also called extension synchronizers — let you operate dedicated synchronization infrastructure alongside the Canton Network Global Synchronizer. Your validators connect to both, and Canton's multi-synchronizer protocol handles the coordination automatically. This gives you full control over the privacy, performance, and governance of your application workflows without sacrificing access to Canton Coin or network-wide interoperability.
+
+## Why run a private synchronizer
+
+The Global Synchronizer is the public backbone of Canton Network. It provides the sequencing layer for Canton Coin, identity management, and cross-organizational workflows. Some workloads, however, have requirements that dedicated infrastructure handles better.
+
+<CardGroup cols={2}>
+  <Card title="Privacy" icon="lock">
+    Transaction data on a private synchronizer is visible only to the stakeholder parties. Even the synchronizer operator sees only encrypted message envelopes — not the contents of your transactions.
+  </Card>
+  <Card title="Performance" icon="gauge">
+    A dedicated synchronizer can be tuned for your specific throughput and latency requirements without being affected by Global Synchronizer traffic from other participants.
+  </Card>
+  <Card title="Governance" icon="sliders">
+    You control the synchronizer's configuration, access policies, and upgrade schedule. You decide who can connect, when upgrades happen, and how the infrastructure is operated.
+  </Card>
+  <Card title="Cost" icon="circle-dollar-to-slot">
+    Traffic on a private synchronizer does not consume Canton Coin traffic credits. Only transactions you route through the Global Synchronizer incur traffic fees.
+  </Card>
+</CardGroup>
+
+## How private synchronizers work
+
+A private synchronizer runs its own sequencer and mediator nodes. Participants connect to both the Global Synchronizer (for Canton Coin and cross-network interoperability) and one or more private synchronizers (for application-specific transactions).
+
+Canton's multi-synchronizer protocol allows a single participant to be connected to multiple synchronizers simultaneously. Contracts are assigned to a specific synchronizer at creation time. When contracts on different synchronizers need to interact, the Canton protocol coordinates the cross-synchronizer transaction automatically — though this adds latency compared to same-synchronizer transactions.
+
+The diagram below shows a typical topology. Participants A and B are connected to both synchronizers and can transact on either. Participant C connects only to the Global Synchronizer and cannot interact with contracts on the private synchronizer.
+
+```
+Global Synchronizer          Private Synchronizer
+┌──────────────────┐         ┌──────────────────┐
+│  Sequencer       │         │  Sequencer        │
+│  Mediator        │         │  Mediator         │
+└──────────────────┘         └──────────────────┘
+       ▲  ▲  ▲                      ▲  ▲
+       │  │  └──── Participant C    │  │
+       │  └─────── Participant B ───┘  │
+       └─────────── Participant A ─────┘
+```
+
+## When to use a private synchronizer
+
+Use a private synchronizer when your deployment has any of the following characteristics:
+
+- Your application processes high-volume transactions between a known, bounded set of participants
+- Regulatory requirements mandate that transaction data stays within a specific jurisdiction or infrastructure boundary
+- You need predictable, guaranteed performance independent of Global Synchronizer load
+- Your workflow involves bilateral or multilateral agreements that do not need to be visible to the broader network
+
+A private synchronizer is **not** necessary when:
+
+- Your application primarily involves Canton Coin transfers, which always require the Global Synchronizer
+- You need maximum interoperability with Canton Network participants who are not part of a private agreement
+- You prefer the operational simplicity of a single synchronizer connection
+
+## Deployment models
+
+<CardGroup cols={3}>
+  <Card title="Self-Operated" icon="server">
+    You run your own sequencer and mediator nodes, giving you full control over infrastructure, configuration, and access policies. You are responsible for availability, backups, and upgrades.
+  </Card>
+  <Card title="Third-Party Operated" icon="building">
+    A trusted third party runs the synchronizer infrastructure on your behalf. Canton's privacy model ensures they cannot read your transactions — they see only encrypted envelopes.
+  </Card>
+  <Card title="Multi-Operator (BFT)" icon="network-wired">
+    Multiple organizations collectively operate the synchronizer using BFT consensus. This provides resilience against any single operator going offline or behaving maliciously.
+  </Card>
+</CardGroup>
+
+## Connecting to a private synchronizer
+
+You connect a participant to a private synchronizer through the Canton Console or Admin API. You need the sequencer's endpoint URL and appropriate authentication credentials from the synchronizer operator.
+
+```scala
+// Register and connect to a private synchronizer
+participant.synchronizers.connect(
+  synchronizerAlias = "private-sync",
+  sequencerUrl = "https://sequencer.private-sync.example.com"
+)
+
+// Verify the connection is active
+participant.synchronizers.list_connected()
+```
+
+Once connected, you can assign new contracts to the private synchronizer by submitting the creating transaction through that synchronizer connection. Existing contracts on the Global Synchronizer remain there until you explicitly reassign them.
+
+<Tip>
+  The alias you choose (e.g., `"private-sync"`) is a local label for your own reference. It does not need to match any network-level name and is only used in your local configuration and console commands.
+</Tip>
+
+## Relationship with the Global Synchronizer
+
+Private synchronizers complement the Global Synchronizer rather than replace it.
+
+| Concern | Global Synchronizer | Private Synchronizer |
+|---|---|---|
+| Canton Coin operations | Always required | Not applicable |
+| Application contracts | Optional | Best for high-volume or confidential flows |
+| Party identities | Shared across all synchronizers | Reuses Global Synchronizer identities |
+| Cross-synchronizer transactions | Participates as source or target | Participates as source or target |
+| Traffic fees | Yes | No |
+
+Party identities are shared across synchronizers. A party registered on the Global Synchronizer can be used on any private synchronizer your validator connects to, without re-registration.
+
+<Note>
+  Cross-synchronizer transactions — where contracts on different synchronizers interact — are handled automatically by the Canton protocol. Plan for additional latency on these operations compared to same-synchronizer transactions.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Hybrid Pattern" icon="shuffle" href="/global-synchronizer/extensions/hybrid-pattern">
+    Learn how to combine private and public synchronizers in a single deployment for cost-optimized, privacy-preserving workflows.
+  </Card>
+  <Card title="Linking Validators" icon="link" href="/global-synchronizer/extensions/linking-validators">
+    Configure your validator to connect to multiple synchronizers simultaneously and manage contract assignment.
+  </Card>
+</CardGroup>

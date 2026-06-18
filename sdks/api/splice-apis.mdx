@@ -1,0 +1,95 @@
+---
+title: "Splice API Overview: Wallet, Scan, and Validator APIs"
+sidebarTitle: "Splice APIs"
+description: "Overview of the Canton Network Splice REST APIs — Scan for public network state, Validator for wallet operations, and SV for governance."
+---
+
+Splice nodes expose REST APIs that are separate from the [Ledger API](/sdks/api/ledger-api) and the [Admin API](/sdks/api/admin-api). These APIs are served by the Splice application layer running on top of Canton and provide access to Canton Network-specific functionality: querying network state, managing wallets, operating validators, and governing the network as a Super Validator (SV).
+
+## API Categories
+
+<CardGroup cols={2}>
+  <Card title="Scan API" href="/sdks/api/scan-api">
+    Public, read-only access to Global Synchronizer state, Canton Coin transaction history, aggregates, and reference data. No authentication required.
+  </Card>
+  <Card title="Validator API">
+    REST API for wallet operations, user management, external party signing, and validator administration. Requires authentication.
+  </Card>
+  <Card title="SV API">
+    Governance operations for Super Validators. Internal API — subject to change between releases.
+  </Card>
+  <Card title="ANS API">
+    Amulet Name Service operations (external). Backwards-compatible API for name registration and resolution.
+  </Card>
+</CardGroup>
+
+## Authentication
+
+All Splice APIs except the public Scan API require a JWT Bearer token:
+
+```http
+Authorization: Bearer <your-token>
+```
+
+The Scan API is publicly accessible and does not require authentication.
+
+## OpenAPI Specifications
+
+The full set of OpenAPI specifications is published in the [Splice GitHub repository](https://github.com/canton-network/splice):
+
+| API | File | Stability |
+|---|---|---|
+| Scan | [scan.yaml](https://github.com/canton-network/splice/blob/main/apps/scan/src/main/openapi/scan.yaml) | External (stable) |
+| Wallet | [wallet-external.yaml](https://github.com/canton-network/splice/blob/main/apps/wallet/src/main/openapi/wallet-external.yaml) | External (stable) |
+| ANS | [ans-external.yaml](https://github.com/canton-network/splice/blob/main/apps/validator/src/main/openapi/ans-external.yaml) | External (stable) |
+| Validator | [validator-internal.yaml](https://github.com/canton-network/splice/blob/main/apps/validator/src/main/openapi/validator-internal.yaml) | Internal (may change) |
+| SV | [sv-internal.yaml](https://github.com/canton-network/splice/blob/main/apps/sv/src/main/openapi/sv-internal.yaml) | Internal (may change) |
+| Scan Proxy | [scan-proxy.yaml](https://github.com/canton-network/splice/blob/main/apps/validator/src/main/openapi/scan-proxy.yaml) | Internal |
+
+<Note>
+Endpoints in files named `*-external` carry backwards compatibility guarantees. Endpoints in `*-internal` files may change between releases without notice. Build integrations against external APIs where possible.
+</Note>
+
+## Scan API Summary
+
+The Scan API provides read-only access to data recorded by a Super Validator (SV) node. It covers:
+
+- **Bulk data** — Complete history of updates and ACS snapshots as seen by the SV participant
+- **Aggregates** — Summarized statistics about Canton Coin activity
+- **Reference data** — Current Canton Coin parameters, fee schedules, and package versions
+- **Current state** — Active Canton Coin holdings and synchronizer traffic
+- **Global Synchronizer connectivity** — Sequencer endpoints and connection configuration
+- **Global Synchronizer operations** — Round status, reward information, and governance data
+
+The Scan App is part of an SV node. It ingests updates from the SV Participant node as the DSO (Decentralized Synchronizer Operations) Daml party, so it observes Canton Coin transfers and governance operations. Custom Daml application data is not visible unless it involves the DSO party.
+
+See the [Scan API reference](/sdks/api/scan-api) for endpoint details and example queries.
+
+## Validator API Summary
+
+The Validator API serves as the interface between your application and the wallet and signing infrastructure running on a validator node. Key capabilities:
+
+- **Wallet operations** — Query Canton Coin balances, list holdings, initiate transfers
+- **User management** — Create and manage wallet users on the validator
+- **External party signing** — Onboard external parties and manage their signing keys
+- **Validator administration** — Node health, version information, and operational status
+
+The Validator node also exposes a **Scan Proxy**, which provides BFT (Byzantine Fault Tolerant) reads to multiple Super Validator Scan APIs. Use it instead of connecting to a single SV's Scan API when you need greater resilience.
+
+## LocalNet Endpoints
+
+In the cn-quickstart LocalNet environment, Splice APIs are available at these base URLs:
+
+| API | URL |
+|---|---|
+| Scan (SV) | `http://scan.localhost:4000` |
+| Wallet (App User) | `http://wallet.localhost:2000` |
+| Wallet (App Provider) | `http://wallet.localhost:3000` |
+| SV UI | `http://sv.localhost:4000` |
+
+## Related Pages
+
+- [Scan API reference](/sdks/api/scan-api) — Endpoint details for the public Scan API
+- [Ledger API](/sdks/api/ledger-api) — gRPC and JSON API for command submission and transaction reads
+- [Admin API](/sdks/api/admin-api) — Canton node administration
+- [Wallet SDK](/sdks/wallet-sdk) — TypeScript library that integrates with the Validator API

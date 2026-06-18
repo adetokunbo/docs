@@ -1,0 +1,280 @@
+---
+title: "Daml Contract Templates: Fields, Parties, Observers"
+sidebarTitle: "Contract Templates"
+description: "Learn to define Daml contract templates with typed fields, signatory parties, and observers — the core building blocks of Canton smart contracts."
+---
+
+A Daml **template** defines a type of contract that can be created on the ledger. Contracts are instances of templates — just as objects are instances of classes. Every contract carries typed data (its fields), declares which parties authorize it (signatories), and specifies what actions parties can take on it (choices). This page covers the structure of templates, signatories, and observers. Choices are covered in [Choices and Authorization](/appdev/daml/choices-and-authorization).
+
+<Tip>
+Load the companion code by running `dpm new intro-contracts --template daml-intro-contracts`.
+</Tip>
+
+## The Daml ledger model
+
+Before writing templates, understand what a Daml ledger actually is.
+
+A Daml ledger is a list of **commits**. Each commit is the result of a party successfully submitting a **transaction**. A transaction is a list of **actions** — creates, exercises, and fetches. Contracts are created and archived through these actions.
+
+Key properties:
+
+- A contract is **active** from the moment it is created until it is archived.
+- Active contracts are **immutable** — you cannot change a contract in place. To "update" a contract, you archive the old one and create a new one with updated fields.
+- The complete history of creates and archives is the ledger's audit trail.
+
+Think of a contract not as state you mutate, but as a **fact** that exists or has been superseded.
+
+## Your first template
+
+Every template follows the same structure: a `template` keyword, a name, a `with` block for fields, and a `where` block for rules.
+
+```haskell
+module Token where
+
+-- A self-issued, non-transferable token
+template Token
+  with
+    owner : Party   -- the only field
+  where
+    signatory owner  -- owner must authorize creation and archival
+```
+
+Let's unpack each part:
+
+- **`template Token`** — declares a new template named `Token`. Every `.daml` file starts with a `module` declaration; template names must be unique within a module.
+- **`with owner : Party`** — the `with` block declares the contract's data fields. This template has one field: `owner` of type `Party`. Fields are the contract's create arguments.
+- **`where signatory owner`** — the `where` block contains all the rules. `signatory` declares which parties must authorize creation and archival of this contract.
+
+Fields declared in `with` are in scope throughout the `where` block.
+
+## Modules and files
+
+Each `.daml` file defines one Daml module. Module names mirror the file path:
+
+```haskell
+-- File: daml/Intro/Asset.daml
+module Intro.Asset where
+```
+
+Code comments use `--` for single-line comments:
+
+```haskell
+-- This is a comment
+template Token
+  with
+    owner : Party  -- the party who owns this token
+  where
+    signatory owner
+```
+
+## Adding more fields
+
+A realistic contract has multiple fields. Field names and types are declared one per line in the `with` block:
+
+```haskell
+module Licensing where
+
+template License
+  with
+    provider    : Party      -- issues and manages the license
+    user        : Party      -- the licensed party
+    productId   : Text       -- identifies the licensed product
+    description : Text       -- human-readable description
+    isActive    : Bool       -- whether the license is currently active
+    feePerDay   : Decimal    -- daily fee in Canton Coin
+  where
+    signatory provider, user
+```
+
+Daml is whitespace-sensitive. The `with` block and `where` block are indented relative to `template`, and each field is indented inside `with`.
+
+## Signatories
+
+The `signatory` keyword declares the parties whose authority is required to **create** or **archive** the contract.
+
+```haskell
+template Invoice
+  with
+    seller : Party
+    buyer  : Party
+    amount : Decimal
+  where
+    signatory seller, buyer  -- both must authorize
+```
+
+Signatories have strong guarantees:
+
+- They must consent to the contract's creation — no party can be forced onto a contract as a signatory without exercising a choice that carries their authority.
+- They are guaranteed to **see** every transaction that creates or archives the contract.
+- They control archival — `archive` is equivalent to exercising the implicit `Archive` choice, which has the signatories as controllers.
+
+<Warning>
+A contract with only one signatory can be archived unilaterally by that signatory. If the other party needs protection against revocation, they must also be a signatory. See [Choices and Authorization](/appdev/daml/choices-and-authorization) for the full pattern.
+</Warning>
+
+### Single vs. multiple signatories
+
+```haskell
+-- Single signatory: only issuer can archive
+template SimpleToken
+  with
+    issuer : Party
+    owner  : Party
+  where
+    signatory issuer  -- owner has NO archival protection
+
+-- Two signatories: both must consent
+template ProtectedToken
+  with
+    issuer : Party
+    owner  : Party
+  where
+    signatory issuer, owner  -- owner cannot lose the token without consent
+```
+
+## Observers
+
+An **observer** can see the contract — its creation, archival, and field values — but cannot exercise choices (unless also given controller rights on a specific choice). Use `observer` to implement read access:
+
+```haskell
+template TradeProposal
+  with
+    seller   : Party
+    buyer    : Party
+    auditor  : Party     -- needs to see the trade but cannot act
+    item     : Text
+    price    : Decimal
+  where
+    signatory seller
+    observer  buyer, auditor
+```
+
+In this example:
+- `seller` is the only signatory and can archive the proposal.
+- `buyer` is an observer — they see the proposal and can be given a choice to accept it.
+- `auditor` sees everything but has no choices.
+
+<Note>
+Observers are guaranteed to see create and archive actions on the contract. They are **not** automatically notified of choices exercised on the contract unless those choices create or archive a contract they observe.
+</Note>
+
+## Ensure clauses
+
+Use `ensure` to add invariants that are checked at contract creation. The contract cannot be created if `ensure` evaluates to `False`:
+
+```haskell
+template PositiveBalance
+  with
+    owner  : Party
+    amount : Decimal
+  where
+    signatory owner
+    ensure amount > 0.0  -- creation fails if amount is zero or negative
+```
+
+<Tip>
+`ensure` is evaluated at creation time, not at archival. Use it to enforce data integrity invariants — for example, that an amount is positive, a date is in the future, or two fields are consistent.
+</Tip>
+
+## Daml modules and imports
+
+Real applications span multiple files. Import other modules with `import`:
+
+```haskell
+module Licensing.Workflow where
+
+import Licensing         -- imports everything from the Licensing module
+import DA.Action (when)  -- imports only `when` from DA.Action
+```
+
+You can also give an import an alias to avoid naming conflicts:
+
+```haskell
+import Licensing as L
+```
+
+## A complete example: Asset
+
+Here is a more complete template that puts all the pieces together — fields for multiple types, two signatories, an observer list, and an ensure clause:
+
+```haskell
+module Intro.Asset where
+
+template Asset
+  with
+    issuer    : Party
+    owner     : Party
+    symbol    : Text
+    quantity  : Decimal
+    observers : [Party]   -- a list of observers, managed by the owner
+  where
+    signatory issuer, owner
+    observer  observers
+    ensure    quantity > 0.0
+
+    -- Choices go here (see Choices and Authorization)
+```
+
+The `observers` field is a `[Party]` list, not a single `Party`. This lets the owner add or remove observers over time by exercising a choice that archives the old contract and creates a new one with an updated list.
+
+## Creating and archiving in scripts
+
+Daml Script lets you test your templates interactively. Use `createCmd` to create a contract and `archiveCmd` to archive it:
+
+```haskell
+import Daml.Script
+
+testAsset : Script ()
+testAsset = do
+  alice <- allocateParty "Alice"
+  bob   <- allocateParty "Bob"
+
+  -- Alice issues an asset to herself
+  assetCid <- submit alice do
+    createCmd Asset with
+      issuer    = alice
+      owner     = alice
+      symbol    = "USD"
+      quantity  = 1000.0
+      observers = [bob]
+
+  -- Both alice and bob can see the contract because bob is an observer
+  -- Alice archives the asset (she is a signatory)
+  submit alice do
+    archiveCmd assetCid
+
+  return ()
+```
+
+<Note>
+Inside a `Script` do-block, use `createCmd` and `archiveCmd` (with the `Cmd` suffix). Inside a choice `do` block (on the ledger), use `create` and `archive` without the suffix. The `Cmd` versions build up a list of commands to submit; the non-`Cmd` versions execute directly as part of the ledger transaction.
+</Note>
+
+## Contract IDs
+
+Every contract has a `ContractId` — a unique identifier of type `ContractId MyTemplate`. When you create a contract, the creation returns its ID. When you archive a contract and create a new one (for example, when transferring ownership), the new contract has a **new** ID. Contract IDs are therefore unstable across the contract's lifecycle.
+
+```haskell
+-- originalCid and newCid are different IDs
+originalCid <- submit alice do
+  createCmd Asset with issuer = alice; owner = alice; symbol = "USD"; quantity = 100.0; observers = []
+
+-- After a transfer choice, the new contract has a new ID
+-- References to originalCid are now stale
+```
+
+Design your application to look up contracts by key (using contract keys) or by querying the PQS, rather than storing raw `ContractId` values across transactions.
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Choices and Authorization" icon="key" href="/appdev/daml/choices-and-authorization">
+  Add behavior to your templates with choices, and learn how Daml's authorization model protects every party.
+</Card>
+
+<Card title="Language Fundamentals" icon="code" href="/appdev/daml/language-fundamentals">
+  Review types, functions, and pattern matching if you want a deeper understanding of the expression language inside choice bodies.
+</Card>
+
+</CardGroup>

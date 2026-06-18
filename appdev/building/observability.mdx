@@ -1,0 +1,181 @@
+---
+title: "Observability for Canton Applications"
+sidebarTitle: "Observability"
+description: "Set up structured logging, Prometheus metrics, OpenTelemetry tracing, and Grafana dashboards for Canton apps."
+---
+
+Running a Canton application in production requires visibility into what your backend and the underlying Canton nodes are doing. Good observability lets you detect failures before users do, diagnose the root cause of incidents quickly, and build confidence in your deployment. This page covers logging, metrics, and dashboards from an application developer's perspective.
+
+## Logging
+
+### Structured Logging with Logback
+
+Canton nodes and cn-quickstart both use [Logback](https://logback.qos.ch/) for logging. The default configuration writes human-readable logs to the console, but for production you should switch to structured JSON output. JSON logs are easier to ingest into log aggregation systems like the ELK stack or Grafana Loki.
+
+A typical `logback.xml` configuration for JSON output:
+
+```xml
+<configuration>
+  <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+      <includeMdcKeyName>command-id</includeMdcKeyName>
+      <includeMdcKeyName>party</includeMdcKeyName>
+      <includeMdcKeyName>trace-id</includeMdcKeyName>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="JSON" />
+  </root>
+</configuration>
+```
+
+Including `command-id` in your MDC (Mapped Diagnostic Context) lets you trace a single Ledger API command through your backend logs and correlate it with the Canton node logs that processed it.
+
+### What to Log
+
+Focus your application logs on operations that matter for debugging and auditing:
+
+<CardGroup cols={2}>
+  <Card title="Command submissions" icon="arrow-up-from-bracket">
+    Log the command ID, template or choice name, and submitting party before each Ledger API call.
+  </Card>
+  <Card title="Command completions" icon="circle-check">
+    Log success or failure, including the error code on failure.
+  </Card>
+  <Card title="PQS query performance" icon="database">
+    Log slow queries (above a threshold you define) with the SQL and elapsed time.
+  </Card>
+  <Card title="Authentication events" icon="key">
+    Log token validation failures and party resolution errors.
+  </Card>
+</CardGroup>
+
+<Warning>
+Avoid logging contract payloads in production. They may contain private data that should not leave the validator boundary.
+</Warning>
+
+## Metrics
+
+### Prometheus Endpoints
+
+Canton nodes expose Prometheus-compatible metrics endpoints. When running cn-quickstart locally, the validator's metrics are available at `http://localhost:10013/metrics` by default.
+
+Key metrics to monitor from your application's perspective:
+
+| Metric | What it tells you |
+|---|---|
+| `daml_commands_submissions_total` | Total commands submitted, broken down by status (success/failure) |
+| `daml_commands_completions_total` | Completed commands with their result status |
+| `daml_commands_delayed_submissions` | Commands delayed due to backpressure |
+| `daml_execution_total` | Daml interpretation count and duration |
+| `canton_sequencer_client_submissions_sequencing_time` | Time from submission to sequencing (synchronizer latency) |
+
+### Application-Level Metrics
+
+cn-quickstart includes OpenTelemetry tracing via the `@WithSpan` annotation on service methods. You can export these spans to any OpenTelemetry-compatible backend such as Jaeger, Zipkin, or Grafana Tempo.
+
+For custom metrics in your backend, use Micrometer (bundled with Spring Boot) or the OpenTelemetry metrics API:
+
+```java
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Counter;
+
+@Service
+public class LicenseMetrics {
+    private final Counter renewalRequests;
+    private final Counter renewalCompletions;
+
+    public LicenseMetrics(MeterRegistry registry) {
+        this.renewalRequests = Counter.builder("app.licenses.renewals.requested")
+            .description("Number of license renewal requests submitted")
+            .register(registry);
+        this.renewalCompletions = Counter.builder("app.licenses.renewals.completed")
+            .description("Number of license renewals successfully completed")
+            .register(registry);
+    }
+
+    public void recordRenewalRequest() { renewalRequests.increment(); }
+    public void recordRenewalCompletion() { renewalCompletions.increment(); }
+}
+```
+
+These metrics appear on the Spring Boot Actuator `/actuator/prometheus` endpoint and can be scraped by Prometheus.
+
+## Dashboards
+
+### Grafana with cn-quickstart
+
+cn-quickstart ships with pre-configured Grafana dashboards in the `ops/` directory. When you run `make start`, Grafana is available at `http://localhost:3000`.
+
+The bundled dashboards cover:
+
+<Accordion title="Ledger API overview">
+Command submission rates, latencies, and error rates. Use this to understand whether your application is successfully writing to the ledger and how quickly commands are being processed.
+</Accordion>
+
+<Accordion title="Canton node health">
+JVM memory usage, gRPC connection states, and sequencer connectivity. Use this to detect resource pressure before it causes failures.
+</Accordion>
+
+<Accordion title="PQS indexing">
+Lag between the ledger head and the PQS projection offset. A growing lag means read queries are returning increasingly stale data.
+</Accordion>
+
+### Building Your Own Dashboard
+
+If you add application-specific metrics, create a Grafana dashboard that combines Canton node metrics with your backend metrics. A practical starting layout:
+
+- **Top row** — Command submission rate and error rate (from the Canton node Prometheus endpoint)
+- **Middle row** — Your application's REST endpoint latencies (from Spring Boot Actuator or OpenTelemetry)
+- **Bottom row** — PQS query latencies and active contract counts for your key templates
+
+### Alerting
+
+Set up alerts for conditions that affect your application's reliability:
+
+<Steps>
+  <Step title="Command error rate">
+    Alert when command error rate exceeds a threshold (for example, more than 5% of submissions failing over a 5-minute window).
+  </Step>
+  <Step title="PQS indexing lag">
+    Alert when PQS lag exceeds a few seconds. Read queries return stale data when PQS falls behind.
+  </Step>
+  <Step title="Traffic budget">
+    Alert when the traffic budget drops below your auto-top-up threshold. If auto-top-up fails to fire in time, transactions will start failing.
+  </Step>
+  <Step title="JVM heap usage">
+    Alert when heap usage on the validator is consistently above 80%. This is a leading indicator of out-of-memory failures.
+  </Step>
+</Steps>
+
+## Capturing Logs in LocalNet
+
+For debugging during development, capture all LocalNet container logs at once:
+
+```bash
+# Capture logs from all running containers
+docker compose logs --no-color > localnet-logs.txt 2>&1
+
+# Or follow specific services live
+docker compose logs -f app-provider-backend app-provider-participant
+```
+
+Use [lnav](https://lnav.org/) to analyze captured log files — it handles multiple log formats and lets you filter, search, and correlate events across services.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Backend Development" icon="server" href="/appdev/building/backend-dev">
+    Error handling patterns that pair with observability.
+  </Card>
+  <Card title="Canton Coin Integration" icon="coins" href="/appdev/building/canton-coin-integration">
+    Monitoring your traffic budget and wallet balance.
+  </Card>
+  <Card title="CI/CD Integration" icon="arrows-rotate" href="/appdev/deployment/ci-cd">
+    Integrate log capture and alerts into your CI pipeline.
+  </Card>
+  <Card title="cn-quickstart repository" icon="github" href="https://github.com/digital-asset/cn-quickstart">
+    Pre-configured observability stack including Grafana and Prometheus.
+  </Card>
+</CardGroup>

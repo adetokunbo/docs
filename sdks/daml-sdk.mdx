@@ -1,0 +1,193 @@
+---
+title: "Daml SDK: Installation, Tools, Version Management"
+sidebarTitle: "Daml SDK"
+description: "Install and use the Daml SDK to build Canton smart contracts — includes the compiler, Script runner, Sandbox, and code generators."
+---
+
+The Daml SDK is the core development kit for building on Canton. It bundles the Daml compiler, Daml Script runner, Canton Sandbox, and supporting tools into a single installable package managed through `dpm`. Most Canton development workflows begin with an SDK installation.
+
+## What's Included
+
+The Daml SDK provides the following components:
+
+- **Daml compiler** — Compiles Daml source files into DAR (Daml Archive) packages that you deploy to validators
+- **Daml Script runner** — Executes test scripts and ledger initialization scripts written in Daml
+- **Canton Sandbox** — A single-participant Canton node for local development and integration testing
+- **Canton runtime** — The Canton participant runtime used by Sandbox and production deployments
+- **Code generators** — Produce type-safe TypeScript and Java bindings from compiled DAR files
+- **Project templates** — Scaffold new projects with `dpm new`
+
+## Prerequisites
+
+Before installing the SDK, confirm you have:
+
+- **Java 17 or later** — The Daml compiler and Canton runtime require a JDK. If you do not have one, try [Eclipse Adoptium](https://adoptium.net/).
+- **Node.js 18 or later** — Required for TypeScript code generation and frontend tooling
+- **dpm** — The Daml Package Manager is the gateway to the SDK. See [dpm installation](/sdks/cli/dpm) to get it first.
+
+## Installation
+
+<Steps>
+  <Step title="Install dpm">
+    On macOS and Linux:
+
+    ```bash
+    curl https://get.digitalasset.com/install/install.sh | sh
+    ```
+
+    On Windows, download and run the [Windows installer](https://get.digitalasset.com/install/latest-windows.html).
+  </Step>
+  <Step title="Install the SDK for your project">
+    From inside a Daml project directory (one containing a `daml.yaml`), run:
+
+    ```bash
+    dpm install package
+    ```
+
+    This downloads the SDK version specified in your project's `daml.yaml`. To install a specific version directly:
+
+    ```bash
+    dpm install 3.4.11
+    ```
+  </Step>
+  <Step title="Verify the installation">
+    ```bash
+    dpm version --active
+    ```
+
+    You should see the active SDK version number, for example `3.4.11`.
+  </Step>
+</Steps>
+
+## Key Commands
+
+Once the SDK is installed, you interact with it through `dpm`:
+
+```bash
+# Create a new project from a template
+dpm new my-project --template daml-intro-contracts
+
+# Compile Daml source code
+dpm build
+
+# Run Daml Script tests
+dpm test
+
+# Start a local sandbox node
+dpm sandbox
+
+# Generate TypeScript bindings from a compiled DAR
+dpm codegen-js .daml/dist/my-project.dar -o generated-ts
+
+# Generate Java bindings from a compiled DAR
+dpm codegen-java .daml/dist/my-project.dar -o generated-java
+
+# Open Daml Studio in VS Code
+dpm studio
+```
+
+## Daml Language
+
+Daml is a functional smart contract language with a strong type system, a built-in authorization model, and privacy controls. Contracts are defined as templates with fields, signatories, observers, and choices. A minimal template looks like this:
+
+```haskell
+module Licensing.License where
+
+template License
+  with
+    provider : Party
+    user     : Party
+    description : Text
+  where
+    signatory provider
+    observer user
+
+    choice Revoke : ()
+      controller provider
+      do return ()
+```
+
+For a full introduction to the Daml language, see the [Daml Smart Contracts module](/appdev/daml/dev-environment).
+
+## Version Management
+
+Each Daml SDK release is paired with a specific Canton protocol version. Your DAR files must be compiled with an SDK version compatible with the Canton version running on the target network.
+
+The `daml.yaml` file in your project pins the SDK version:
+
+```yaml
+sdk-version: 3.4.11
+name: my-project
+source: daml
+version: 0.0.1
+dependencies:
+  - daml-prim
+  - daml-stdlib
+```
+
+To see all installed versions and available remote versions:
+
+```bash
+dpm version --all
+```
+
+To get the list in machine-readable JSON format:
+
+```bash
+dpm version --all -o json
+```
+
+<Note>
+When deploying to DevNet, TestNet, or MainNet, verify that your SDK version matches the network's supported protocol version. Network operators publish supported SDK versions in their documentation.
+</Note>
+
+## Typical Development Cycle
+
+```bash
+# 1. Scaffold a new project
+dpm new my-app --template daml-intro-contracts
+cd my-app
+
+# 2. Install the SDK version pinned in daml.yaml
+dpm install package
+
+# 3. Open the project in Daml Studio
+dpm studio
+
+# 4. Compile your contracts
+dpm build
+
+# 5. Run unit tests
+dpm test
+
+# 6. Start sandbox for integration testing
+dpm sandbox
+
+# 7. Generate language bindings
+dpm codegen-js .daml/dist/my-app.dar -o ui/daml.js
+dpm codegen-java .daml/dist/my-app.dar=com.example.myapp -o backend/src/generated
+```
+
+## Migrating from the Daml Assistant
+
+If you previously used the `daml` assistant, most commands map directly to `dpm` equivalents:
+
+| `daml` command | `dpm` command |
+|---|---|
+| `daml build` | `dpm build` |
+| `daml test` | `dpm test` |
+| `daml sandbox` | `dpm sandbox` |
+| `daml studio` | `dpm studio` |
+| `daml codegen java` | `dpm codegen-java` |
+| `daml codegen js` | `dpm codegen-js` |
+| `daml install` | `dpm install` |
+
+See the [dpm migration guide](/sdks/cli/dpm#daml-assistant-to-dpm-migration-steps) for a complete list of command changes and replacements for removed commands.
+
+## Related Pages
+
+- [dpm CLI reference](/sdks/cli/dpm) — Full list of `dpm` commands and options
+- [Daml Studio](/sdks/tools/daml-studio) — VS Code extension for Daml development
+- [Sandbox](/sdks/tools/sandbox) — Local single-node testing environment
+- [Java Bindings](/sdks/bindings/java) — Type-safe Java classes from your Daml model
+- [JavaScript Bindings](/sdks/bindings/javascript) — TypeScript types from your Daml model

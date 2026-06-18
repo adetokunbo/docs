@@ -1,0 +1,347 @@
+---
+title: "Daml Language Fundamentals: Types and Functions"
+sidebarTitle: "Language Fundamentals"
+description: "Learn Daml's functional programming foundations: types, functions, pattern matching, control flow, and loops — the building blocks of every smart contract."
+---
+
+Daml's expression language is borrowed heavily from Haskell. If you already know Haskell, OCaml, or F#, much of this will be familiar. If you come from an imperative background, a few concepts require a mindset shift — but the payoff is that your smart contract logic becomes concise, correct, and easy to reason about. This page covers the core language features you need before writing non-trivial Daml contracts.
+
+<Tip>
+Load the companion project for this section by running `dpm new intro-functional --template daml-intro-functional-101`. The code examples below come from that project.
+</Tip>
+
+## Daml and Haskell
+
+Daml compiles via a Haskell-like intermediate language. A few important differences to keep in mind if you are coming from Haskell:
+
+| Haskell | Daml |
+|---------|------|
+| Lazy evaluation | **Strict** evaluation — no infinite data structures |
+| Curly-brace record syntax only | `with` syntax for records, plus standard Haskell curly-brace syntax |
+| Monads | Called **Actions** in Daml |
+| Full type system | No existential types or GADTs |
+
+## Primitive types
+
+Daml's built-in types cover the data you need for financial and business contracts:
+
+| Type | Description | Example |
+|------|-------------|---------|
+| `Party` | An entity that can sign and submit transactions | `"Alice"` |
+| `Text` | Unicode string | `"Hello, Canton"` |
+| `Int` | Signed 64-bit integer | `-123` |
+| `Decimal` | Fixed-point: 28 digits before, 10 after the decimal | `0.0000000001` |
+| `Bool` | True or false | `True` |
+| `Date` | Calendar date | `date 2024 Jan 1` |
+| `Time` | Absolute UTC time | `datetime 2024 Jan 1 0 0 0` |
+| `RelTime` | Duration | `seconds 30` |
+| `ContractId a` | Reference to a contract of type `a` | `#0:0` |
+| `Optional a` | A value that may be absent | `Some 42`, `None` |
+
+Variables in Daml do not require type annotations when the compiler can infer the type. You can always add them for clarity:
+
+```haskell
+myInt : Int
+myInt = 42
+
+myDecimal : Decimal
+myDecimal = 0.001  -- annotation required; 0.001 is ambiguous without it
+```
+
+## Functions
+
+### Function signatures
+
+A function signature uses `->` to mean "maps to". The signature `Int -> Int` says the function takes an `Int` and returns an `Int`:
+
+```haskell
+increment : Int -> Int
+increment n = n + 1
+```
+
+Function signatures are optional when the type can be inferred, but writing them for top-level functions is good practice.
+
+### Partial application
+
+Every function in Daml is curried. A multi-argument function is actually a sequence of single-argument functions. Supplying only some of the arguments produces a new function:
+
+```haskell
+add : Int -> Int -> Int
+add n m = n + m
+
+-- Partially apply add to get increment
+increment2 : Int -> Int
+increment2 = add 1
+```
+
+### Infix functions
+
+Functions that start with a symbol are infix by default (`+`, `-`, `*`). Wrap an infix operator in parentheses to use it as a prefix function. Wrap a named function in backticks to use it as an infix operator:
+
+```haskell
+-- Prefix use of an infix operator
+result1 = (+) 3 4   -- 7
+
+-- Infix use of a named function
+result2 = 3 `add` 4  -- 7
+```
+
+### Type constraints
+
+A type constraint like `Additive a =>` means "this function works for any type `a` that implements the `Additive` typeclass". Typeclasses are similar to interfaces in object-oriented languages:
+
+```haskell
+add : Additive a => a -> a -> a
+add n m = n + m
+```
+
+The `exercise` function is a good example of multiple constraints:
+
+```haskell
+exercise
+  : (Template t, Choice t c r)
+  => ContractId t -> c -> Update r
+```
+
+Read this as: "given that `t` is a template type and `t` has a choice `c` returning `r`, `exercise` takes a contract ID and choice arguments and returns an `Update` of type `r`."
+
+### Lambda functions
+
+Inline functions use the `(\x -> ...)` syntax:
+
+```haskell
+addFive : Int -> Int
+addFive = \n -> n + 5
+```
+
+## Data types
+
+### Records
+
+Records are named tuples with named fields. Declare them with `data`:
+
+```haskell
+data CashBalance = CashBalance with
+  issuer   : Party
+  owner    : Party
+  currency : Text
+  amount   : Decimal
+    deriving (Eq, Show)
+```
+
+Always derive `Eq` and `Show`. `Eq` enables `==` comparisons. `Show` enables the `show` function (equivalent to `toString`). Templates derive these automatically.
+
+Access fields with dot notation and update a record using `with`:
+
+```haskell
+-- Create a record
+balance = CashBalance with
+  issuer   = alice
+  owner    = bob
+  currency = "USD"
+  amount   = 100.0
+
+-- Update a field (immutable — creates a new record)
+updatedBalance = balance with amount = 150.0
+```
+
+### Variants and Optional
+
+Variants express that a value can be one of several cases. `Optional a` is the built-in variant for "present or absent":
+
+```haskell
+data Location
+  = InHand
+  | InAccount Text   -- Text is the account number
+    deriving (Eq, Show)
+
+-- Optional: the closest Daml has to null
+maybeAccount : Optional Text
+maybeAccount = Some "ACC-001"
+
+noAccount : Optional Text
+noAccount = None
+```
+
+Use **pattern matching** to work with variants:
+
+```haskell
+describeLocation : Location -> Text
+describeLocation location =
+  case location of
+    InHand        -> "Cash in hand"
+    InAccount acc -> "Account: " <> acc
+```
+
+### Tuples and lists
+
+Tuples group values without field names. Lists hold sequences of values of the same type:
+
+```haskell
+pair : (Text, Int)
+pair = ("hello", 42)
+
+first = fst pair   -- "hello"
+second = snd pair  -- 42
+
+nums : [Int]
+nums = [1, 2, 3, 4, 5]
+```
+
+## Pattern matching
+
+Pattern matching lets you branch on the structure of a value. Use it in `case` expressions or directly in function arguments:
+
+```haskell
+-- case expression
+boolToText : Bool -> Text
+boolToText b =
+  case b of
+    True  -> "yes"
+    False -> "no"
+
+-- Function-level pattern matching
+fromSome : Optional a -> a
+fromSome (Some x) = x
+-- (fromSome None would be a runtime error — avoid partial functions)
+```
+
+The compiler warns you when your pattern match does not cover all cases ("non-exhaustive"). Take these warnings seriously — unhandled cases cause runtime errors.
+
+## Control flow
+
+### If-else expressions
+
+`if ... else` is an expression, not a statement. Both branches must have the same type:
+
+```haskell
+classify : Decimal -> Text
+classify amount =
+  if amount > 0.0
+    then "positive"
+    else "non-positive"
+```
+
+### when
+
+For "do this only if a condition is met" inside an `Update` or `Script` context:
+
+```haskell
+import DA.Action (when)
+
+maybeArchive : Bool -> ContractId MyTemplate -> Update ()
+maybeArchive shouldArchive cid =
+  when shouldArchive do
+    archive cid
+```
+
+### Guards
+
+Guards let you avoid deeply nested `if ... else` blocks:
+
+```haskell
+grade : Int -> Text
+grade score
+  | score >= 90 = "A"
+  | score >= 80 = "B"
+  | score >= 70 = "C"
+  | otherwise   = "F"
+```
+
+## Loops
+
+Daml values are immutable, so loops work through recursion and higher-order functions rather than mutation.
+
+### map
+
+Apply a function to every element of a list:
+
+```haskell
+doubled : [Int]
+doubled = map (\n -> n * 2) [1, 2, 3]  -- [2, 4, 6]
+```
+
+### foldl
+
+Accumulate a result by iterating over a list:
+
+```haskell
+sum : [Int] -> Int
+sum xs = foldl (+) 0 xs
+
+sumExample : Int
+sumExample = sum [1, 2, 3, 4, 5]  -- 15
+```
+
+### mapA and forA
+
+When each step has side effects (inside `Update` or `Script`), use `mapA` instead of `map`:
+
+```haskell
+-- Create a contract for each item in a list
+createAll : [Text] -> [Party] -> Update [ContractId MyTemplate]
+createAll descriptions owners =
+  mapA (\(desc, owner) -> create MyTemplate with description = desc; owner) 
+       (zip descriptions owners)
+```
+
+`forA` is `mapA` with arguments reversed — useful when the list is already in a variable but the function is a long lambda:
+
+```haskell
+forA owners $ \owner ->
+  create MyTemplate with owner; description = "auto-created"
+```
+
+Use `mapA_` or `forA_` (with trailing underscore) when you do not need the results — equivalent to `void (mapA ...)`.
+
+## The do notation and actions
+
+Daml uses `do` notation for sequencing actions. Inside a `do` block, `<-` binds the result of an action to a name, and `let` binds a pure value:
+
+```haskell
+myScript : Script ()
+myScript = do
+  alice <- allocateParty "Alice"
+  bob   <- allocateParty "Bob"
+  let greeting = "Hello, " <> show alice
+  debug greeting
+  cid <- submit alice do
+    createCmd MyTemplate with owner = alice; observer = bob
+  return ()
+```
+
+`return x` (also written `pure x`) wraps a value in an action without doing anything else. It is the "identity action."
+
+## Module system
+
+Each `.daml` file is a module. Declare the module name at the top of the file:
+
+```haskell
+module Intro.Asset where
+```
+
+Import other modules with `import`:
+
+```haskell
+import Intro.Asset        -- import everything
+import Intro.Asset (Asset, Transfer)  -- import selected names
+import DA.Action (when, void)
+```
+
+<Note>
+Functions are not serializable. You cannot use them as template fields, choice inputs, or choice outputs. They also have no `Eq` or `Show` instances. Keep functions out of your contract data model.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Contract Templates" icon="file-contract" href="/appdev/daml/contract-templates">
+  Apply what you have learned to write your first Daml template with fields, signatories, and observers.
+</Card>
+
+<Card title="Choices and Authorization" icon="key" href="/appdev/daml/choices-and-authorization">
+  Learn how choices delegate rights between parties and how the authorization model enforces those rules.
+</Card>
+
+</CardGroup>

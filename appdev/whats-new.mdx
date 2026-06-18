@@ -1,0 +1,83 @@
+---
+title: "What's New in Canton and Daml SDK"
+sidebarTitle: "What's New"
+description: "Release notes, version compatibility, and upgrade guidance for Canton Network, Daml SDK, Splice, and the Wallet SDK."
+---
+
+Canton Network is made up of several independently versioned components. This page points you to the release notes for each one and gives you the tools to check which versions work together.
+
+## Release notes by component
+
+Each component publishes its own release notes. Bookmark the pages that are relevant to your application.
+
+<CardGroup cols={2}>
+
+<Card title="Splice and the Global Synchronizer" icon="network-wired" href="/global-synchronizer/overview">
+  Changes to Splice — the software that powers the Global Synchronizer. Also see the [release history](/global-synchronizer/overview) and [weekly patch releases](/global-synchronizer/overview).
+</Card>
+
+<Card title="Canton and Daml SDK" icon="cube" href="/global-synchronizer/overview">
+  Daml language changes, ledger API updates, SDK tooling improvements, and canton node software releases.
+</Card>
+
+<Card title="Wallet SDK" icon="wallet" href="/integrations/overview">
+  Changes to the Canton Wallet SDK used to integrate CC payments into your application.
+</Card>
+
+<Card title="Canton Improvement Proposals (CIPs)" icon="file-lines" href="https://github.com/global-synchronizer-foundation/cips">
+  Governance proposals for changes to the Canton protocol and Global Synchronizer. Read these to understand what is coming before it ships.
+</Card>
+
+</CardGroup>
+
+## Version compatibility
+
+Different Canton Network components must be used at compatible versions. Before upgrading any single component in your stack, check the compatibility dashboard.
+
+<Card title="Version Compatibility Dashboard" icon="table-cells" href="/introduction">
+  See which versions of Canton, Daml SDK, Splice, and the Wallet SDK are compatible with each other at a glance.
+</Card>
+
+<Warning>
+Upgrading the Daml SDK version without checking compatibility can break your connection to DevNet or TestNet. Always consult the dashboard before upgrading.
+</Warning>
+
+## Upgrading from a previous version
+
+If you are moving an existing application to a new SDK series, read the upgrade guide before changing your `sdk-version` in `daml.yaml`.
+
+<Card title="Upgrading from Previous Versions" icon="arrow-up-right-dots" href="/appdev/whats-new">
+  Step-by-step guidance for migrating your application across SDK major and minor versions, including breaking changes and migration scripts.
+</Card>
+
+## What to check when upgrading
+
+When a new SDK version ships, here is what typically changes and what you need to review:
+
+<Accordion title="Daml language and standard library">
+New SDK versions may introduce new standard library functions, deprecate old ones, or change the behavior of existing builtins. Recompile your `.daml` files and resolve any compiler warnings before uploading a new `.dar` to the ledger.
+</Accordion>
+
+<Accordion title="Ledger API changes">
+The gRPC and JSON Ledger APIs evolve across releases. Check the release notes for any field renames, removed endpoints, or new required fields in command submissions. Update your backend clients accordingly.
+</Accordion>
+
+<Accordion title="Smart contract model compatibility">
+If you are upgrading a deployed application, check whether the new SDK requires a smart contract upgrade (DAR upgrade). Some releases introduce breaking changes to the Daml-LF intermediate language that require explicit upgrade steps. See the [Smart Contract Upgrades module](/appdev/upgrades/overview) for the full upgrade process.
+</Accordion>
+
+<Accordion title="PQS schema changes">
+The Participant Query Store (PQS) schema may change between releases. After upgrading, re-index your PQS database and test any SQL queries your backend relies on.
+</Accordion>
+
+## Staying current
+
+Subscribe to one or more of the following channels to get notified when new releases ship:
+
+- **GitHub releases** — watch the [digital-asset](https://github.com/digital-asset) organization on GitHub for release notifications across all Canton-related repositories
+- **Slack** — join `#gsf-global-synchronizer-appdev` for developer announcements and discussion
+- **Forum** — follow [forum.canton.network](https://forum.canton.network/) for community release discussions and upgrade tips
+
+<Tip>
+The CN Quickstart repository pins specific SDK and Splice versions that are known to work together. If you are unsure what versions to use, check the versions in the [cn-quickstart](https://github.com/digital-asset/cn-quickstart) `daml.yaml` and Docker Compose files as a reference baseline.
+</Tip>

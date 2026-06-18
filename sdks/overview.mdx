@@ -1,0 +1,141 @@
+---
+title: "SDKs and Tools Overview for Canton Developers"
+sidebarTitle: "Overview"
+description: "A map of every SDK, CLI tool, language binding, and development environment available for building applications on Canton Network."
+---
+
+Canton gives you a cohesive set of tools for every stage of development — from writing your first Daml template in VS Code to querying production ledger data with SQL. This page maps the full tooling landscape so you can find the right component for each task.
+
+## Tool Landscape
+
+```mermaid
+flowchart TB
+    subgraph SDKs[SDKs]
+        DAMLSDK[Daml SDK\nCompiler · Script · Sandbox]
+        WALLETSDK[Wallet SDK\nToken operations · dApp integration]
+    end
+
+    subgraph CLI[CLI Tools]
+        DPM[dpm\nPackage Manager]
+        CONSOLE[Canton Console\nNode Management]
+    end
+
+    subgraph DevTools[Development Tools]
+        STUDIO[Daml Studio\nVS Code Extension]
+        SANDBOX[Sandbox\nSingle-node testing]
+        SCRIPT[Daml Script\nUnit testing]
+        LOCALNET[LocalNet\nMulti-validator network]
+        PQS[PQS\nSQL queries on ledger data]
+    end
+
+    subgraph Bindings[Language Bindings]
+        TS[TypeScript / JavaScript]
+        JAVA[Java]
+    end
+
+    DPM --> DAMLSDK
+    DPM --> SANDBOX
+    DPM --> STUDIO
+    DPM --> SCRIPT
+    DAMLSDK --> TS
+    DAMLSDK --> JAVA
+```
+
+## SDKs
+
+<CardGroup cols={2}>
+  <Card title="Daml SDK" href="/sdks/daml-sdk">
+    The core development kit. Includes the Daml compiler, Daml Script runner, Canton Sandbox, and code generators. Install and manage it through `dpm install`.
+  </Card>
+  <Card title="Wallet SDK" href="/sdks/wallet-sdk">
+    A TypeScript library for programmatic wallet operations — party management, token transfers, UTXO queries, and dApp integration. Designed for wallet providers and exchanges.
+  </Card>
+</CardGroup>
+
+## CLI Tools
+
+<CardGroup cols={2}>
+  <Card title="dpm" href="/sdks/cli/dpm">
+    The main command-line entry point for Canton development. Handles project initialization, dependency management, compilation, code generation, testing, and running the sandbox.
+  </Card>
+  <Card title="Canton Console" href="/sdks/cli/canton-console">
+    A Scala-based REPL for managing Canton nodes directly. Use it for topology management, party administration, and debugging operational issues.
+  </Card>
+  <Card title="Daml Script" href="/sdks/cli/daml-script">
+    The testing language for Daml contracts. Write test scripts as `Script ()` values in Daml source files and run them with `dpm test`.
+  </Card>
+  <Card title="Daml Shell" href="/sdks/cli/daml-shell">
+    An interactive terminal for inspecting and debugging ledger data stored in a PQS PostgreSQL database.
+  </Card>
+</CardGroup>
+
+## Development Tools
+
+<CardGroup cols={2}>
+  <Card title="Daml Studio" href="/sdks/tools/daml-studio">
+    The VS Code extension for Daml development. Provides syntax highlighting, type checking, inline error diagnostics, go-to-definition, and integrated script results. Launch it with `dpm studio`.
+  </Card>
+  <Card title="Sandbox" href="/sdks/tools/sandbox">
+    A single-participant Canton node that runs on your machine. Start it with `dpm sandbox` for fast development cycles without Docker or a full network.
+  </Card>
+  <Card title="LocalNet" href="/sdks/tools/localnet">
+    A Docker Compose environment from the cn-quickstart project. Runs multiple validators with a local synchronizer, Canton Coin, and wallet services. Use LocalNet when you need multi-party or payment testing.
+  </Card>
+  <Card title="PQS" href="/sdks/tools/pqs">
+    Participant Query Store — projects ledger data into a PostgreSQL database so your backend can query contract state with standard SQL.
+  </Card>
+</CardGroup>
+
+## Language Bindings
+
+Code generation produces type-safe client libraries from your compiled Daml packages.
+
+<CardGroup cols={3}>
+  <Card title="Java Bindings" href="/sdks/bindings/java">
+    Generated with `dpm codegen-java`. Type-safe Java classes for every template and choice, ready for use with the gRPC Ledger API.
+  </Card>
+  <Card title="JavaScript / TypeScript Bindings" href="/sdks/bindings/javascript">
+    Generated with `dpm codegen-js`. TypeScript types and companion objects for templates and choices, compatible with the JSON Ledger API.
+  </Card>
+  <Card title="Community Bindings" href="/sdks/bindings/community">
+    Community-maintained bindings for Python, Rust, Go, and other languages. Not officially supported by Digital Asset.
+  </Card>
+</CardGroup>
+
+## API Reference
+
+<CardGroup cols={2}>
+  <Card title="Ledger API" href="/sdks/api/ledger-api">
+    The primary programmatic interface to a Canton participant node, available as gRPC (port 5001) and JSON over HTTP (port 7575).
+  </Card>
+  <Card title="JSON Ledger API" href="/sdks/api/json-api">
+    HTTP/REST interface to the Canton Ledger API. Best for browser frontends, Node.js backends, and scripting.
+  </Card>
+  <Card title="Admin API" href="/sdks/api/admin-api">
+    gRPC API for node administration — key management, topology, party allocation, DAR uploads, and health monitoring.
+  </Card>
+  <Card title="Splice APIs" href="/sdks/api/splice-apis">
+    REST APIs served by the Splice application layer: Scan (read-only network state), Validator (wallet and external signing), and SV (governance).
+  </Card>
+</CardGroup>
+
+## Choosing the Right Tool
+
+| Task | Tool |
+|------|------|
+| Create a new Daml project | `dpm new` |
+| Edit Daml in VS Code | Daml Studio via `dpm studio` |
+| Compile Daml contracts | `dpm build` |
+| Test contract logic | Daml Script via `dpm test` |
+| Quick local testing (single node) | Sandbox via `dpm sandbox` |
+| Multi-validator testing with payments | LocalNet via cn-quickstart |
+| Query ledger data with SQL | PQS |
+| Manage Canton nodes operationally | Canton Console |
+| Generate TypeScript bindings | `dpm codegen-js` |
+| Generate Java bindings | `dpm codegen-java` |
+| Integrate a wallet or exchange | Wallet SDK |
+
+## Reference Projects
+
+- **[cn-quickstart](https://github.com/digital-asset/cn-quickstart)** — A complete full-stack example with Daml contracts, Java backend, React frontend, and LocalNet. Clone it and extend it.
+- **[Splice](https://github.com/canton-network/splice)** — The reference applications for the Global Synchronizer infrastructure, including the SV app, Scan app, Validator app, and Wallet.

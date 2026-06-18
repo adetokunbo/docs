@@ -1,0 +1,278 @@
+---
+title: "Canton Architecture Overview"
+sidebarTitle: "Architecture"
+description: "How Canton Network components fit together: validators, synchronizers, the Daml ledger, and the APIs your applications use."
+---
+
+Canton's architecture differs fundamentally from traditional blockchains. The core design principle is **separation of coordination from storage**. Synchronizers coordinate transaction ordering; validators store data for the parties they host. No component does both.
+
+## The big picture
+
+```mermaid
+flowchart TB
+    subgraph CN[Canton Network]
+        subgraph GS[Global Synchronizer]
+            SEQ[Sequencer] <--> MED[Mediator]
+        end
+
+        subgraph VA[Validator A]
+            PNA[Participant Node]
+            LSA[(Ledger Shard)]
+            PAA[Party: Alice]
+        end
+
+        subgraph VB[Validator B]
+            PNB[Participant Node]
+            LSB[(Ledger Shard)]
+            PBB[Party: Bob]
+            PCB[Party: Charlie]
+        end
+
+        PNA <--> SEQ
+        PNB <--> SEQ
+    end
+
+    AppA[Application A] --> PNA
+    AppB[Application B] --> PNB
+```
+
+Unlike Ethereum, where every node stores all state, Canton nodes store only their parties' data. The synchronizer coordinates but never stores or reads transaction content.
+
+## Core components
+
+### Validators
+
+Validators are the workhorses of Canton Network. Each validator:
+
+| Function | Description |
+|----------|-------------|
+| **Hosts parties** | Stores contract data for every party assigned to it |
+| **Executes Daml logic** | Runs smart contract code when transactions affect its parties |
+| **Validates transactions** | Verifies authorization and correctness for its shard |
+| **Exposes the Ledger API** | Provides gRPC and JSON APIs for your applications |
+
+A validator's participant node is a private, self-sovereign unit. It maintains a **localized view** of the ledger — the Active Contract Set (ACS) for its parties only.
+
+**Key characteristics:**
+- Participant nodes only store contracts where their hosted parties are stakeholders
+- Multiple parties can share a single participant node
+- A single party can be hosted across multiple validators
+- Participant nodes can connect to more than one synchronizer
+
+### Synchronizers
+
+Synchronizers order transactions and facilitate consensus **without seeing transaction content**. They are composed of two sub-components.
+
+```mermaid
+flowchart LR
+    subgraph Sync[Synchronizer]
+        subgraph SEQs[Sequencers]
+            SEQ1[Sequencer 1]
+            SEQ2[Sequencer 2]
+        end
+        subgraph MEDs[Mediators]
+            MED1[Mediator 1]
+            MED2[Mediator 2]
+        end
+        SEQs <--> MEDs
+    end
+
+    P1[Participant 1] <--> SEQs
+    P2[Participant 2] <--> SEQs
+    P3[Participant N] <--> SEQs
+```
+
+**Sequencer** — orders and distributes encrypted messages between participants; provides total ordering for all transactions on that synchronizer; does **not** decrypt content.
+
+**Mediator** — collects confirmation verdicts from participants; declares transaction outcomes (committed or rejected); does **not** see transaction content.
+
+<Note>
+  The synchronizer is a coordination layer, not a state storage layer. It never stores or has access to transaction data — only encrypted messages and confirmation results.
+</Note>
+
+### Parties
+
+Parties are Canton's on-ledger identities:
+
+```
+alice::1220f2fe29866fd6a0009ecc8a64ccdc09f1958bd0f801166baaee469d1251b2eb72
+└┬┘  └────────────────────────────────────────────────────────────────────┘
+name             fingerprint (hash of public key)
+```
+
+| Type | Key storage | Use case |
+|------|-------------|----------|
+| **Local party** | Held by the validator | Simpler; validator signs on the party's behalf |
+| **External party** | Held externally | User wallets; requires explicit signing workflow |
+
+<Warning>
+  Unlike Ethereum addresses, parties have costs associated with creation and create persistent state on validators. Design your party structure deliberately.
+</Warning>
+
+## How transactions work
+
+```mermaid
+sequenceDiagram
+    participant App as Application
+    participant P1 as Participant 1<br>(hosts Alice)
+    participant Sync as Synchronizer
+    participant P2 as Participant 2<br>(hosts Bob)
+
+    App->>P1: 1. Submit command
+    P1->>P1: 2. Interpret Daml,<br>create transaction views
+    P1->>Sync: 3. Submit encrypted views
+    Sync->>Sync: 4. Sequence and order
+    Sync->>P1: 5. Deliver view for Alice
+    Sync->>P2: 5. Deliver view for Bob
+    P1->>P1: 6. Validate Alice's view
+    P2->>P2: 6. Validate Bob's view
+    P1->>Sync: 7. Confirmation
+    P2->>Sync: 7. Confirmation
+    Sync->>Sync: 8. Mediator collects confirmations
+    Sync->>P1: 9. Commit notification
+    Sync->>P2: 9. Commit notification
+```
+
+| Step | Component | Action |
+|------|-----------|--------|
+| **1. Submit** | Application | Sends command to participant via Ledger API |
+| **2. Interpret** | Submitting participant | Executes Daml code, creates per-party views |
+| **3. Submit** | Submitting participant | Sends encrypted views to the synchronizer |
+| **4. Sequence** | Sequencer | Orders transaction, assigns timestamp |
+| **5. Distribute** | Sequencer | Delivers each view only to entitled participants |
+| **6. Validate** | All participants | Each validates their own view independently |
+| **7. Confirm** | All participants | Send confirmation or rejection verdict to mediator |
+| **8. Collect** | Mediator | Aggregates verdicts, determines outcome |
+| **9. Commit** | All participants | Apply transaction to local ledger shard |
+
+The transaction is decomposed into views — the synchronizer sequences but never decrypts content, and each participant stores only their committed view.
+
+## Network topology options
+
+### Single synchronizer (simple)
+
+```mermaid
+flowchart TB
+    SYNC[Synchronizer]
+    P1[Participant 1]
+    P2[Participant 2]
+    P3[Participant 3]
+
+    P1 <--> SYNC
+    P2 <--> SYNC
+    P3 <--> SYNC
+```
+
+Best for: development, testing, and single-organization deployments.
+
+### Multiple synchronizers (enterprise)
+
+```mermaid
+flowchart TB
+    SYNC1[Synchronizer A<br>Private]
+    SYNC2[Synchronizer B<br>Consortium]
+
+    P1[Participant 1]
+    P2[Participant 2]
+    P3[Participant 3]
+
+    P1 <--> SYNC1
+    P1 <--> SYNC2
+    P2 <--> SYNC1
+    P3 <--> SYNC2
+```
+
+Best for: different synchronizers for different workflows, regulatory separation, or consortium governance.
+
+### Global Synchronizer (Canton Network)
+
+The public Canton Network uses a decentralized synchronizer operated by Super Validators:
+
+```mermaid
+flowchart TB
+    subgraph GSD[Global Synchronizer]
+        subgraph SVs[Super Validators]
+            SV1[SV 1]
+            SV2[SV 2]
+            SV3[SV N]
+        end
+        SEQd[Distributed Sequencer]
+        MEDd[Distributed Mediator]
+    end
+
+    V1[Validator A] <--> GSD
+    V2[Validator B] <--> GSD
+    V3[Validator C] <--> GSD
+```
+
+Best for: public Canton Network applications, cross-organization workflows, and production deployments.
+
+## Where your code runs
+
+| Component | Location | Technology | Responsibility |
+|-----------|----------|------------|----------------|
+| **Smart contracts (templates)** | Participant nodes | Daml | Business logic, authorization, privacy rules |
+| **Backend services** | Your infrastructure | TypeScript, Java, Python | Off-ledger automation, integrations |
+| **Frontend** | Browser or mobile | Any framework | User interface |
+| **Queries** | Ledger API or PQS | gRPC, JSON, SQL | Reading ledger state |
+
+```mermaid
+flowchart TB
+    subgraph YA[Your Application]
+        FE[Frontend<br>React, etc.] --> BE[Backend<br>TypeScript, Java]
+    end
+
+    subgraph CI[Canton Infrastructure]
+        PART[Participant Node<br>Daml execution] <--> SYNC[Synchronizer]
+        PART --> PQS[PQS<br>SQL queries]
+    end
+
+    BE --> PART
+    BE --> PQS
+```
+
+### What belongs on-ledger vs. off-ledger
+
+| Decision | On-ledger (Daml) | Off-ledger (backend) |
+|----------|------------------|----------------------|
+| **Multi-party agreements** | ✓ Required | |
+| **Authorization enforcement** | ✓ Recommended | Possible but weaker |
+| **Complex business logic** | Possible | ✓ Often easier |
+| **External API calls** | Not possible | ✓ Required |
+| **High-frequency operations** | Consider batching | ✓ Better suited |
+| **Audit trail requirements** | ✓ Built-in | Must implement manually |
+
+## APIs
+
+| API | Protocol | Use case |
+|-----|----------|----------|
+| **Ledger API (gRPC)** | gRPC/Protobuf | High-performance backend integration |
+| **Ledger API (JSON)** | HTTP/JSON | Simpler integration, browser-friendly |
+| **Admin API** | gRPC/Protobuf | Node administration, party management |
+| **PQS SQL API** | PostgreSQL | Complex queries, reporting |
+
+### Ledger API operations
+
+| Operation | Description |
+|-----------|-------------|
+| **Command submission** | Submit Daml commands (create contracts, exercise choices) |
+| **Transaction stream** | Subscribe to transaction events for your parties |
+| **Active contract set** | Query currently active contracts |
+| **Completions** | Track command completion status |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    Deep dive into sub-transaction privacy.
+  </Card>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    Understand the public network infrastructure.
+  </Card>
+  <Card title="Trust model" icon="shield" href="/overview/trust-model">
+    Understand what you trust and who you trust it for.
+  </Card>
+  <Card title="Ledger model" icon="database" href="/overview/ledger-model">
+    Understand contracts, events, and offsets.
+  </Card>
+</CardGroup>

@@ -1,0 +1,287 @@
+---
+title: "CI/CD Integration for Canton Applications"
+sidebarTitle: "CI/CD"
+description: "Build CI/CD pipelines for Canton apps with dpm build, Daml Script tests, DAR artifact management, and deployment automation."
+---
+
+A CI/CD pipeline for Canton applications follows the same structure as any other software project: build, package, test, deploy. The Canton-specific parts are the `dpm` commands for compiling Daml, running Script tests, and managing DAR artifacts. This page shows you how to structure each stage and includes a complete GitHub Actions example.
+
+## Pipeline Structure
+
+<Steps>
+  <Step title="Build">
+    Compile Daml code and generate client bindings for your backend and frontend.
+  </Step>
+  <Step title="Package">
+    Produce deployable artifacts — DARs, container images — and store them in your artifact repository.
+  </Step>
+  <Step title="Test">
+    Run Daml Script unit tests and backend integration tests.
+  </Step>
+  <Step title="Deploy">
+    Upload DARs and deploy off-ledger services to the target environment.
+  </Step>
+</Steps>
+
+## Build Stage
+
+The build stage compiles your Daml packages and generates code bindings.
+
+```bash
+# Install dpm and the Daml SDK (done once per CI agent / container image)
+# Then compile:
+dpm build
+
+# Generate Java bindings for the backend
+dpm codegen-java .daml/dist/your-app-1.0.0.dar -o backend/src/generated/
+
+# Generate TypeScript bindings for the frontend
+dpm codegen-js .daml/dist/your-app-1.0.0.dar -o frontend/src/daml-types/
+```
+
+For multi-package projects, `dpm build` in the root directory builds all packages in dependency order when a `multi-package.yaml` is present.
+
+### Build Caching
+
+DAR compilation is deterministic: the same source code and SDK version produces the same DAR. Cache the `.daml/dist/` directory between CI runs to skip recompilation when Daml source hasn't changed. Most CI systems (GitHub Actions, GitLab CI, Jenkins) support caching by file hash.
+
+```yaml
+# GitHub Actions cache example
+- uses: actions/cache@v3
+  with:
+    path: .daml/dist
+    key: daml-dist-${{ hashFiles('daml/**/*.daml', 'daml.yaml') }}
+```
+
+## Test Stage
+
+### Daml Script Tests
+
+```bash
+# Run all Script () declarations in your test package against the Sandbox
+dpm test
+```
+
+`dpm test` exits with a non-zero code if any assertion fails, causing the pipeline to fail.
+
+For projects with separate test packages, run `dpm test` from each test package directory, or use a `multi-package.yaml` that includes the test packages:
+
+```yaml
+# multi-package.yaml
+packages:
+  - daml/main
+  - daml/test    # depends on main
+```
+
+### Backend Integration Tests
+
+After Daml tests pass, run your backend's integration tests against a Sandbox:
+
+```bash
+# Start the sandbox in the background
+dpm sandbox --dar .daml/dist/your-app-1.0.0.dar &
+SANDBOX_PID=$!
+
+# Wait for the sandbox to be ready
+until curl -sf http://localhost:7575/livez; do sleep 2; done
+
+# Run backend integration tests
+./gradlew test --tests "*Integration*"
+
+# Clean up
+kill $SANDBOX_PID
+```
+
+For tests that need a full multi-validator setup, start [LocalNet](/appdev/deployment/localnet) with Docker Compose instead of the Sandbox. This is heavier but covers cross-validator scenarios including wallet integration and PQS.
+
+## Package Stage
+
+### DAR Artifacts
+
+The `.dar` files produced by `dpm build` are your primary Daml artifacts. Store them in your CI artifact repository — Artifactory, Nexus, S3, or the CI system's built-in artifact storage — with version metadata.
+
+Use environment variable interpolation to set the DAR version from your CI pipeline:
+
+```yaml
+# daml.yaml
+sdk-version: 3.4.9
+name: your-app
+version: ${DAR_VERSION:-1.0.0}
+source: daml
+dependencies:
+  - daml-prim
+  - daml-stdlib
+```
+
+Then in CI:
+
+```bash
+export DAR_VERSION=$(git describe --tags --always)
+dpm build
+```
+
+A naming convention that includes the version simplifies tracking:
+
+```text
+your-app-1.0.0.dar
+your-app-1.1.0.dar
+your-app-2.0.0.dar
+```
+
+### Container Images
+
+If your backend and frontend are containerized, build and tag images in this stage. Reference the DAR version in the image tag for traceability:
+
+```bash
+VERSION=$(git describe --tags --always)
+docker build -t your-org/your-app-backend:${VERSION} backend/
+docker build -t your-org/your-app-frontend:${VERSION} frontend/
+```
+
+## Deploy Stage
+
+Deployment to each environment involves two parts: uploading the DAR to the validator and deploying off-ledger services.
+
+### DAR Upload
+
+Upload your DAR to the target validator through the participant's Ledger API:
+
+```bash
+curl -X POST "https://<ledger-api-host>/v2/packages" \
+  -H "Authorization: Bearer ${LEDGER_API_TOKEN}" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @.daml/dist/your-app-1.0.0.dar
+```
+
+Verify the upload succeeded:
+
+```bash
+# List uploaded packages and confirm your DAR's package ID appears
+curl -s "https://<ledger-api-host>/v2/packages" \
+  -H "Authorization: Bearer ${LEDGER_API_TOKEN}" \
+  | jq '.packageIds'
+```
+
+### Environment Promotion
+
+Use your CI system's environment or stage abstractions to gate promotions:
+
+- Pushes to `main` deploy to **DevNet** automatically
+- A manual approval gate promotes from DevNet to **TestNet**
+- Another manual gate promotes from TestNet to **MainNet**
+
+Each promotion runs the same deployment steps with different environment configuration. Store environment-specific values (Ledger API URL, token, DAR version) in your CI secrets store.
+
+## Example: GitHub Actions
+
+```yaml
+name: Canton App CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Daml build
+        uses: actions/cache@v3
+        with:
+          path: .daml/dist
+          key: daml-dist-${{ hashFiles('daml/**/*.daml', 'daml.yaml') }}
+
+      - name: Install dpm
+        run: |
+          curl -sSL https://get.daml.com/ | sh
+          echo "$HOME/.daml/bin" >> $GITHUB_PATH
+
+      - name: Build Daml
+        run: dpm build
+
+      - name: Run Daml Script tests
+        run: dpm test
+
+      - name: Generate Java bindings
+        run: dpm codegen-java .daml/dist/your-app-1.0.0.dar -o backend/src/generated/
+
+      - name: Build and test backend
+        run: ./gradlew build test
+
+      - name: Build frontend
+        run: cd frontend && npm ci && npm run build
+
+      - name: Upload DAR artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: daml-dar
+          path: .daml/dist/*.dar
+
+  deploy-devnet:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    environment: devnet
+    steps:
+      - uses: actions/download-artifact@v3
+        with:
+          name: daml-dar
+          path: dist/
+
+      - name: Upload DAR to DevNet
+        run: |
+          curl -X POST "${{ vars.DEVNET_LEDGER_API }}/v2/packages" \
+            -H "Authorization: Bearer ${{ secrets.DEVNET_TOKEN }}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @dist/your-app-1.0.0.dar
+
+      - name: Deploy backend to DevNet
+        run: |
+          # Your deployment command here (kubectl apply, docker compose up, etc.)
+          echo "Deploying backend version ${{ github.sha }} to DevNet"
+
+  deploy-testnet:
+    needs: deploy-devnet
+    runs-on: ubuntu-latest
+    environment: testnet   # requires manual approval in GitHub Environments
+    steps:
+      - uses: actions/download-artifact@v3
+        with:
+          name: daml-dar
+          path: dist/
+
+      - name: Upload DAR to TestNet
+        run: |
+          curl -X POST "${{ vars.TESTNET_LEDGER_API }}/v2/packages" \
+            -H "Authorization: Bearer ${{ secrets.TESTNET_TOKEN }}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @dist/your-app-1.0.0.dar
+```
+
+## Monitoring CI Health
+
+Regularly review logs during development and testing by capturing them in CI runs. Set up alerts on metrics to monitor the application's health during testing, so you can reuse well-tuned alerts from CI in production operations.
+
+<Tip>
+Store your production v1 DAR in your artifact repository so you can always run compatibility checks between old and new versions in CI. A compatibility stage that uploads both v1 and v2 to a fresh Sandbox confirms type-level upgrade compatibility before any deployment.
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Testing Strategies" icon="vial" href="/appdev/deployment/testing-strategies">
+    Testing pyramid and approach details for each pipeline stage.
+  </Card>
+  <Card title="Deployment Progression" icon="rocket" href="/appdev/deployment/deployment-progression">
+    What to verify at each promotion stage before going to production.
+  </Card>
+  <Card title="Smart Contract Upgrades" icon="code-compare" href="/appdev/upgrades/overview">
+    How to handle Daml package upgrades in your CI pipeline.
+  </Card>
+  <Card title="LocalNet" icon="laptop" href="/appdev/deployment/localnet">
+    Run LocalNet-based integration tests in your pipeline.
+  </Card>
+</CardGroup>

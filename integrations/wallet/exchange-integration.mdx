@@ -1,0 +1,223 @@
+---
+title: "Integrating Canton Network with Exchanges"
+sidebarTitle: "Exchange Integration"
+description: "Automate deposits and withdrawals of Canton Network token-standard assets on your exchange using treasury parties, Tx History Ingestion, and SDK workflows."
+---
+
+Integrating an exchange with Canton Network means automating the movement of token-standard-compliant assets — starting with Canton Coin (CC) — between your exchange's internal ledger and users' Canton wallets. If you have integrated UTXO-based chains like Bitcoin before, many concepts here will be familiar: active contracts are UTXOs, record time maps to block height, and parties are addresses. The key difference is Canton's privacy model: your validator node only sees data for the parties it hosts.
+
+## Mapping Canton concepts to exchange concepts
+
+| Exchange concept | Canton equivalent |
+|---|---|
+| Address | **Party** (`partyHint::fingerprint`) |
+| Transaction ID | **update-id** (globally unique) |
+| Block height | **record time** (assigned by the Global Synchronizer) |
+| Local block number | **Ledger API offset** (local to your validator node; not comparable across nodes) |
+| UTXO | **Active contract** (holding a `Holding` interface view) |
+| Deposit address | A treasury party party with a transfer pre-approval (do not use one party per user) |
+| Memo / reference | `splice.lfdecentralizedtrust.org/reason` metadata field |
+
+## Integration architecture
+
+Your exchange integration has five components:
+
+| Component | Purpose |
+|---|---|
+| **Exchange Validator Node** | Hosts your `treasuryParty` and `exchangeParty`; exposes the Ledger API |
+| **Canton Integration DB** | Tracks UTXO state, deposit attributions, and withdrawal status |
+| **Tx History Ingestion** | Streams and parses transactions from the Ledger API into the Canton Integration DB |
+| **Withdrawal Automation** | Reads pending withdrawal requests and executes token transfers |
+| **Multi-Step Deposit Automation** | Accepts incoming transfer offers for tokens that require two-step transfers |
+
+<Note>
+You build the three services above as thin wrappers over Wallet SDK functions. Reuse your existing UTXO-chain DB schema where possible.
+</Note>
+
+## Delivery milestones
+
+Build your integration incrementally across three milestones:
+
+<Steps>
+  <Step title="CC with 1-step withdrawals only">
+    Support deposits and withdrawals of Canton Coin for users who have set up a transfer pre-approval. Earn app rewards for all CC deposits. Requires: party setup, 1-step deposit workflow, 1-step withdrawal workflow, and validator backup/restore support.
+  </Step>
+  <Step title="MVP for all Canton Network tokens">
+    Add support for any CIP-0056 token. Implement multi-step deposit and withdrawal workflows to support users without pre-approvals. Add token onboarding (upload .dar files, configure registry URLs).
+  </Step>
+  <Step title="Earn app rewards for all CN tokens">
+    Tag deposit and withdrawal transactions with featured application activity markers using `DelegateProxy` to earn rewards on all token transfers, not just CC.
+  </Step>
+</Steps>
+
+## Setting up exchange parties
+
+### The `exchangeParty`
+
+Use your **validator operator party** as the `exchangeParty`. It is created automatically when you deploy your validator node. Request featured application status so you earn app rewards on transactions your exchange participates in:
+
+- **DevNet:** Log into the Splice Wallet UI and click "Self-grant featured app rights".
+- **MainNet:** Apply at [sync.global/featured-app-request](https://sync.global/featured-app-request/).
+
+### The `treasuryParty`
+
+Create an external party (`treasuryParty`) managed with a key held in your secure infrastructure. Set up a CC transfer pre-approval managed by your `exchangeParty` — this enables 1-step deposits and earns app rewards for incoming CC transfers.
+
+```typescript
+import { SDK } from '@canton-network/wallet-sdk'
+
+// After creating the treasuryParty...
+const createPreapprovalCommand = await sdk.amulet.preapproval.command.create({
+  parties: { receiver: treasuryPartyId },
+})
+
+await sdk.ledger
+  .prepare({ partyId: treasuryPartyId, commands: createPreapprovalCommand })
+  .sign(treasuryKeys.privateKey)
+  .execute({ partyId: treasuryPartyId })
+```
+
+## Implementing Tx History Ingestion
+
+Tx History Ingestion streams transactions from the Ledger API and writes their effects into your Canton Integration DB. It must be **idempotent and crash-safe**: store the last ingested `updateId`, `offset`, and `recordTime` in the same atomic transaction as the ingested data so you can resume exactly where you left off after a restart.
+
+```typescript
+// Stream transactions for the treasuryParty
+// Resume from the last stored offset on restart
+const stream = ledgerApi.streamUpdates({ party: treasuryPartyId, fromOffset: lastOffset })
+
+for await (const update of stream) {
+  if (update.type === 'OffsetCheckpoint') {
+    await db.updateLastOffset(update.offset, update.recordTime)
+    continue
+  }
+
+  const parsed = sdk.token.holdings.parse(update.transaction)
+
+  await db.transaction(async (tx) => {
+    for (const event of parsed.events) {
+      if (event.label.type === 'TransferIn') {
+        const reason = event.label.reason // deposit account ID
+        const amount = event.unlockedHoldingsChangeSummary.amountChange
+        await tx.creditCustomerAccount(reason, amount)
+      }
+    }
+    await tx.updateLastOffset(update.offset, update.recordTime, update.synchronizerId)
+  })
+}
+```
+
+<Note>
+Always consume **offset checkpoints** in your ingestion loop. Without them, your Tx History Ingestion may not advance past the record time of a Major Splice Upgrade, which contains no regular transactions.
+</Note>
+
+## Implementing the 1-step deposit workflow
+
+When a customer with a CC transfer pre-approval sends funds to your `treasuryParty`, the transfer completes in a single on-chain transaction. Your Tx History Ingestion detects the new `Holding` UTXO and credits the customer's internal account using the memo field as a deposit account identifier.
+
+**Parsing the deposit account from a 1-step transfer:**
+
+1. Find the exercised event with a `meta` field containing `"splice.lfdecentralizedtrust.org/tx-kind": "transfer"`.
+2. Extract `splice.lfdecentralizedtrust.org/reason` — this is the deposit account identifier.
+3. Sum all `Holding` UTXOs created for `treasuryParty` in that transaction.
+
+## Implementing the 1-step withdrawal workflow
+
+<Steps>
+  <Step title="Record the withdrawal request">
+    Write the pending withdrawal, the UTXO reservation (which `Holding` contracts to spend), and a target record time `trecTgt` to the Canton Integration DB in a single atomic transaction.
+  </Step>
+  <Step title="Query the Registry API">
+    Fetch the `TransferFactory` and extra transfer context from the Canton Coin Scan proxy (`/v0/scan-proxy` on your validator's API).
+  </Step>
+  <Step title="Check transfer kind">
+    Verify `transfer_kind == "direct"` in the Registry API response. If not, the customer has not set up a pre-approval — mark the withdrawal as failed with an informative reason.
+  </Step>
+  <Step title="Submit the transfer">
+    Prepare, sign, and execute the `TransferFactory_Transfer` command. Set `executeBefore` to `trecTgt` and include the withdrawal ID as the `splice.lfdecentralizedtrust.org/reason` value.
+  </Step>
+  <Step title="Confirm via Tx History Ingestion">
+    Your Tx History Ingestion service observes the completed transfer and marks the withdrawal as successful.
+  </Step>
+</Steps>
+
+## UTXO selection and management
+
+| Consideration | Recommendation |
+|---|---|
+| **Input limit** | Keep inputs below 100 per transfer (Canton Coin limit) |
+| **Dust consolidation** | Prefer smaller UTXOs as inputs to merge them automatically with transfers |
+| **UTXO pool** | Maintain a pool of `k` large UTXOs to support `k` concurrent withdrawals |
+| **Self-transfers** | Run periodic background self-transfers to consolidate fragmented holdings |
+
+Implement self-transfers as a special withdrawal type through the same code path as regular withdrawals — write to the Canton Integration DB first, then let Withdrawal Automation execute them.
+
+## Multi-step transfers (all CN tokens)
+
+Tokens that do not support direct transfers (no pre-approval mechanism) use a two-step flow: the sender creates a `TransferInstruction` offer, and the receiver must accept it.
+
+For deposits, your **Multi-Step Deposit Automation** polls for pending `TransferInstruction` UTXOs and auto-accepts those with known deposit accounts:
+
+```typescript
+const pendingOffers = await sdk.token.transfer.pending(treasuryPartyId)
+
+for (const offer of pendingOffers) {
+  const reason = offer.interfaceViewValue.transfer.meta.values['splice.lfdecentralizedtrust.org/reason']
+  const isKnownAccount = await db.isKnownDepositAccount(reason)
+
+  if (isKnownAccount) {
+    const [acceptCommand, disclosed] = await sdk.token.transfer.accept({
+      transferInstructionCid: offer.contractId,
+      registryUrl: tokenRegistryUrl,
+    })
+
+    await sdk.ledger
+      .prepare({ partyId: treasuryPartyId, commands: acceptCommand, disclosedContracts: disclosed })
+      .sign(treasuryKeys.privateKey)
+      .execute({ partyId: treasuryPartyId })
+  }
+  // If account is unknown, do nothing — the sender can withdraw the offer
+}
+```
+
+## Handling crashes and retries
+
+| Service | Recovery strategy |
+|---|---|
+| **Tx History Ingestion** | Resume from the last stored offset. All writes are idempotent when update IDs are used as deduplication keys. |
+| **Withdrawal Automation** | Make stateless. On restart, query pending withdrawals from the DB and retry. Stop retrying once `trecTgt` has passed. |
+| **Multi-Step Deposit Automation** | Make stateless. On restart, query pending transfer offers from the DB and retry accepting them. |
+
+For all services, use exponential backoff on retryable errors. Exclude `401`, `403`, and `500` errors from the retry list by default.
+
+## Disaster recovery
+
+- Back up your **Exchange Validator Node** following the [Splice backup documentation](/global-synchronizer/operations/backups).
+- Back up your **Canton Integration DB** using standard PostgreSQL backup tools (`pg_dump` or WAL-based solutions).
+- When restoring a validator from backup, use the Canton Console to find the ledger API offset corresponding to the last ingested record time, then restart Tx History Ingestion from that offset.
+
+## Token onboarding
+
+To support a new CN token:
+
+1. Upload the token admin's `.dar` files to your validator node via the Ledger API `/v2/packages` endpoint.
+2. Store the token admin's Registry API Server URL in your Canton Integration DB.
+3. If the token is permissioned, follow the token admin's instructions to add your `treasuryParty` to the allowlist.
+
+<Warning>
+Only upload `.dar` files from token admins you trust. Malicious `.dar` files can grant unintended delegations on your active contracts, which could lead to loss of funds.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Wallet Guidance" icon="wallet" href="/integrations/wallet/guidance">
+  Complete guide to party management, signing, and token operations.
+</Card>
+
+<Card title="Proof of Transfer" icon="certificate" href="/integrations/wallet/proof-of-transfer">
+  Let users verify transfers using the network explorer.
+</Card>
+
+</CardGroup>

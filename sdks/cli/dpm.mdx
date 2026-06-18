@@ -1,0 +1,356 @@
+---
+title: "dpm (Daml Package Manager) CLI Reference"
+sidebarTitle: "dpm"
+description: "Complete command reference for dpm — the primary CLI for Canton development covering SDK install, build, test, codegen, and sandbox startup."
+---
+
+`dpm` is the command-line interface for Canton development. It manages SDK installation, project scaffolding, compilation, testing, code generation, and local development environments. Almost every Canton development workflow begins with a `dpm` command.
+
+## Installation
+
+`dpm` runs on Windows, macOS, and Linux. Full functionality requires:
+
+1. [VS Code](https://code.visualstudio.com/download) (for `dpm studio`)
+2. JDK 17 or later with `JAVA_HOME` set. Try [Eclipse Adoptium](https://adoptium.net/) if you do not already have a JDK.
+
+### macOS and Linux
+
+```bash
+curl https://get.digitalasset.com/install/install.sh | sh
+```
+
+### Windows
+
+Download and run the [Windows installer](https://get.digitalasset.com/install/latest-windows.html), which installs `dpm` and sets `PATH` for you.
+
+### Manual Installation (macOS/Linux)
+
+```bash
+# Get the latest version number
+VERSION="$(curl -sS "https://get.digitalasset.com/install/latest")"
+
+# Set your architecture (amd64 or arm64)
+ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+
+# Set your OS (darwin or linux)
+OS="$(uname | tr '[:upper:]' '[:lower:]')"
+
+TARBALL="dpm-${VERSION}-${OS}-${ARCH}.tar.gz"
+TARBALL_URL="https://get.digitalasset.com/install/dpm-sdk/${TARBALL}"
+
+TMPDIR="$(mktemp -d)"
+curl -SLf "${TARBALL_URL}" --output "${TMPDIR}/${TARBALL}" --progress-bar
+
+extracted="${TMPDIR}/extracted"
+mkdir -p "${extracted}"
+tar xzf "${TMPDIR}/${TARBALL}" -C "${extracted}" --strip-components 1
+"${extracted}/bin/dpm" bootstrap "${extracted}"
+rm -rf "${TMPDIR}"
+```
+
+### Verifying the Installation
+
+```bash
+dpm version --active
+```
+
+You should see the active SDK version, for example `3.4.11`.
+
+## Command Reference
+
+### Project Management
+
+**`dpm init`** — Initialize a new Daml project in the current directory. Creates a `daml.yaml` configuration file and a basic project structure.
+
+**`dpm new`** — Create a new project from a template:
+
+```bash
+dpm new my-project --template daml-intro-contracts
+```
+
+**`dpm add`** — Add a dependency to your project. Updates `daml.yaml` with the new package reference.
+
+**`dpm install`** — Install the SDK version specified in `daml.yaml`:
+
+```bash
+# Install the version pinned in daml.yaml
+dpm install package
+
+# Install a specific version
+dpm install 3.4.11
+```
+
+**`dpm version`** — Manage and inspect installed SDK versions:
+
+```bash
+# Show the active SDK version
+dpm version --active
+
+# List all installed versions
+dpm version
+
+# List all available versions (installed + remote)
+dpm version --all
+
+# Machine-readable JSON output
+dpm version --all -o json
+```
+
+### Building and Testing
+
+**`dpm build`** — Compile Daml source files into a DAR (Daml Archive) file. Output goes to `.daml/dist/`:
+
+```bash
+dpm build
+```
+
+For multi-package projects, build all sub-packages:
+
+```bash
+dpm build --all
+```
+
+**`dpm test`** — Run all Daml Script tests in the current package:
+
+```bash
+dpm test
+```
+
+Output includes pass/fail status per script, active contract counts, transaction counts, and a coverage report showing which templates and choices were exercised.
+
+**`dpm clean`** — Remove compiled artifacts from `.daml/dist/`:
+
+```bash
+dpm clean
+```
+
+### Code Generation
+
+**`dpm codegen-js`** — Generate TypeScript/JavaScript bindings from a compiled DAR file:
+
+```bash
+dpm codegen-js .daml/dist/my-project-0.0.1.dar -o ui/daml.js -s daml.js
+```
+
+**`dpm codegen-java`** — Generate Java bindings from a compiled DAR file:
+
+```bash
+dpm codegen-java .daml/dist/my-project-0.0.1.dar=com.example.myproject \
+  --output-directory backend/src/main/generated
+```
+
+### Development Environment
+
+**`dpm sandbox`** — Start a local Canton sandbox node. Runs a single-participant Canton instance with an in-memory ledger for testing:
+
+```bash
+dpm sandbox
+```
+
+Options:
+
+```
+--port ARG                  Ledger API port (default: 6865)
+--admin-api-port ARG        Admin API port (default: 6866)
+--json-api-port ARG         JSON API port (omit to disable)
+--dar PATH                  DAR file to upload on startup
+-c, --config FILE           Additional Canton config file(s)
+```
+
+**`dpm studio`** — Open Daml Studio (the VS Code extension) for the current project:
+
+```bash
+dpm studio
+```
+
+**`dpm canton-console`** — Connect a Canton Console REPL to a running node:
+
+```bash
+dpm canton-console
+```
+
+**`dpm daml-shell`** — Launch Daml Shell for interactive PQS inspection:
+
+```bash
+dpm daml-shell
+```
+
+**`dpm script`** — Run a Daml Script against a live ledger:
+
+```bash
+dpm script --ledger-host localhost --port 6865 \
+  --dar .daml/dist/my-project.dar \
+  --script-name MyModule:mySetupScript
+```
+
+### Inspection
+
+**`dpm inspect-dar`** — Inspect the contents of a DAR file:
+
+```bash
+dpm inspect-dar .daml/dist/my-project-0.0.1.dar
+```
+
+**`dpm validate-dar`** — Validate a DAR archive before uploading:
+
+```bash
+dpm validate-dar .daml/dist/my-project-0.0.1.dar
+```
+
+**`dpm upgrade-check`** — Check upgrade validity between package versions:
+
+```bash
+dpm upgrade-check
+```
+
+### Getting Help
+
+Use `--help` on any command to see available options:
+
+```bash
+dpm sandbox --help
+dpm codegen-java --help
+dpm build --help
+```
+
+## Configuration Files
+
+### `daml.yaml`
+
+Every Daml project has a `daml.yaml` at its root. Create one with `dpm init` if it does not exist. A typical file looks like:
+
+```yaml
+sdk-version: 3.4.11
+name: my-project
+source: daml
+version: 0.0.1
+dependencies:
+  - daml-prim
+  - daml-stdlib
+build-options:
+  - --target=2.1
+codegen:
+  java:
+    package-prefix: com.example.myproject
+    output-directory: backend/src/main/generated
+  js:
+    output-directory: ui/daml.js
+    npm-scope: daml.js
+```
+
+Key fields:
+
+- `sdk-version` — The Daml SDK version to use. `dpm install package` downloads this version.
+- `name` — The package name, used in the output DAR filename.
+- `source` — Directory containing Daml source files (typically `daml`).
+- `dependencies` — List of Daml library dependencies.
+- `build-options` — Compiler flags such as `--target` for the LF version.
+
+### `multi-package.yaml`
+
+For projects with multiple Daml packages, create a `multi-package.yaml` at the project root:
+
+```yaml
+packages:
+  - contracts
+  - tests
+  - backend/daml
+```
+
+Running `dpm build --all` from the root builds all listed packages in dependency order.
+
+### `dpm-config.yaml`
+
+The global `dpm` configuration lives at `${DPM_HOME}/dpm-config.yaml` (default: `~/.dpm/` on macOS/Linux). Use it to override:
+
+- **Registry URL** — Point to a private OCI registry for SDK components
+- **Authentication** — Registry credentials
+- **Insecure registry** — Allow HTTP connections to a registry
+
+Both `daml.yaml` and `dpm-config.yaml` support environment variable interpolation, letting you avoid hardcoded values in version-controlled files.
+
+## Daml Assistant to dpm Migration
+
+If you previously used the `daml` assistant, follow these steps to migrate:
+
+<Steps>
+  <Step title="Install dpm">
+    Follow the [installation instructions](#installation) above.
+  </Step>
+  <Step title="Verify dpm is in your PATH">
+    ```bash
+    dpm version
+    ```
+  </Step>
+  <Step title="Remove ~/.daml/bin from your PATH">
+    Edit `~/.bashrc`, `~/.zshrc`, or `~/.profile` and remove the line that adds `~/.daml/bin` to `PATH`.
+  </Step>
+  <Step title="Remove the Daml assistant">
+    ```bash
+    rm -rf ~/.daml
+    ```
+  </Step>
+  <Step title="Replace daml commands with dpm">
+    Most commands map directly:
+
+    | `daml` command | `dpm` command |
+    |---|---|
+    | `daml new` | `dpm new` |
+    | `daml build` | `dpm build` |
+    | `daml test` | `dpm test` |
+    | `daml install` | `dpm install` |
+    | `daml codegen java` | `dpm codegen-java` |
+    | `daml codegen js` | `dpm codegen-js` |
+    | `daml studio` | `dpm studio` |
+    | `daml sandbox` | `dpm sandbox` |
+  </Step>
+</Steps>
+
+<Note>
+Six `daml` commands have been removed and replaced with the Declarative API, Canton Console, JSON API, or gRPC API calls. See the removed command replacements below.
+</Note>
+
+### Removed Command Replacements
+
+| Removed command | Replacement |
+|---|---|
+| `daml ledger allocate-parties` | Canton Console `ledger_api.parties.allocate(...)` or `POST /v2/parties/` |
+| `daml ledger list-parties` | Canton Console `ledger_api.parties.list()` or `GET /v2/parties` |
+| `daml ledger upload-dar` | Canton Console `ledger_api.packages.upload_dar(...)` or `POST /v2/dars/` |
+| `daml ledger fetch-dar` | `GET /v2/packages/{package-id}` |
+| `daml packages` | `GET /v2/packages` or Canton Console `ledger_api.packages.list()` |
+| `daml start` | `dpm sandbox` + `dpm build` + Declarative API for uploads and party allocation |
+
+## Typical Workflow
+
+```bash
+# 1. Create and enter a new project
+dpm new my-app --template daml-intro-contracts
+cd my-app
+
+# 2. Install the SDK version pinned in daml.yaml
+dpm install package
+
+# 3. Open in Daml Studio for editing
+dpm studio
+
+# 4. Compile
+dpm build
+
+# 5. Run unit tests
+dpm test
+
+# 6. Start sandbox for integration testing
+dpm sandbox
+
+# 7. Generate language bindings
+dpm codegen-js .daml/dist/my-app-0.0.1.dar -o ui/daml.js
+dpm codegen-java .daml/dist/my-app-0.0.1.dar=com.example -o backend/src/main/generated
+```
+
+## Related Pages
+
+- [Daml SDK](/sdks/daml-sdk) — What the SDK includes and how versions work
+- [Sandbox](/sdks/tools/sandbox) — Local testing environment started by `dpm sandbox`
+- [Daml Studio](/sdks/tools/daml-studio) — VS Code extension launched by `dpm studio`
+- [Daml Script](/sdks/cli/daml-script) — Writing and running tests with `dpm test`

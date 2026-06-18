@@ -1,0 +1,672 @@
+---
+title: "Frequently Asked Questions for Canton Developers"
+sidebarTitle: "FAQ"
+description: "Answers to the most common questions from Canton Network app developers and validator operators, drawn from real support interactions."
+---
+
+Whether you're getting your first validator off the ground or debugging a production transaction failure, these answers cover the questions that come up most often. For step-by-step troubleshooting, see the [Troubleshooting guide](/appdev/troubleshooting).
+
+---
+
+## Getting Started
+
+<AccordionGroup>
+
+<Accordion title="What are the prerequisites for running the Canton Quickstart?">
+Before you start, make sure your machine meets these requirements.
+
+**Hardware:**
+- 8 GB RAM minimum (16 GB recommended)
+- 4 CPU cores minimum
+- 50 GB free disk space
+
+**Software:**
+- Docker Desktop with Docker Compose 2.26.0 or later
+- Java 17 or 21 (Java 22+ is not supported)
+- Node.js 18.x or higher
+- Git
+
+**Colima users (Mac):** start Colima with sufficient resources before running the quickstart:
+
+```bash
+colima start --memory 8 --cpu 4
+```
+
+<Warning>
+Docker Compose version is the most common cause of quickstart failures. Run `docker compose version` and confirm you have 2.26.0 or higher before troubleshooting anything else.
+</Warning>
+</Accordion>
+
+<Accordion title="What is the difference between LocalNet, DevNet, TestNet, and MainNet?">
+Each environment serves a distinct stage of development.
+
+| Environment | Purpose | Access | Real value? |
+|-------------|---------|--------|-------------|
+| **LocalNet** | Development on your own machine | None needed | No |
+| **DevNet** | Integration testing | VPN + Super Validator sponsorship | No |
+| **TestNet** | Staging / pre-production | IP whitelist required | No |
+| **MainNet** | Production (Global Synchronizer) | IP whitelist + full onboarding | Yes (Canton Coin) |
+
+**LocalNet** runs entirely on your machine with a local synchronizer. Use it for initial development and unit testing.
+
+**DevNet** connects to the shared development environment. You need VPN access and a Super Validator sponsor. Allow two to four weeks for approval.
+
+**TestNet** is the staging environment. It's more stable than DevNet and requires IP whitelisting.
+
+**MainNet** is production. Canton Coin here has real value, and the full validator onboarding process applies.
+</Accordion>
+
+<Accordion title="How do I get DevNet access?">
+DevNet access requires a Super Validator sponsor.
+
+<Steps>
+  <Step title="Find a sponsor">
+    Review the list of Super Validators at [canton.foundation](https://canton.foundation) and contact one to request sponsorship.
+  </Step>
+  <Step title="Receive credentials">
+    Your sponsor provides VPN credentials, whitelists your validator's egress IP, and submits the sponsorship record on your behalf.
+  </Step>
+  <Step title="Wait for approval">
+    The approval process typically takes two to four weeks.
+  </Step>
+</Steps>
+
+<Note>
+DevNet is for integration testing. It is not a shortcut to production—plan ahead if your timeline is tight.
+</Note>
+</Accordion>
+
+<Accordion title="What SDK version should I use?">
+Use the latest stable Daml SDK in the 3.x series. The 2.x SDK is for historical development and does not support Canton Network features like the Global Synchronizer or Canton Coin.
+
+Check the [cn-quickstart repository](https://github.com/digital-asset/cn-quickstart) for the currently pinned SDK version—it's always compatible with the current Splice release.
+
+You don't need to match the exact SDK version used to build Splice. Any recent 3.x SDK with the same major and minor version as the Canton release in your Splice bundle is compatible.
+</Accordion>
+
+<Accordion title="Can I use JavaScript, Python, or Go?">
+Yes. Your Daml smart contracts must be written in the Daml language, but your application's backend and frontend can use any language that speaks gRPC or HTTP.
+
+- **Java and Scala** have official language bindings and code generation from Daml packages.
+- **JavaScript / TypeScript** can use the JSON API (HTTP) or gRPC client libraries. The cn-quickstart includes a TypeScript frontend as a reference.
+- **Python and Go** can use gRPC client libraries generated from the Ledger API `.proto` files.
+
+Community-maintained bindings are also available for some additional languages.
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Validator Operations
+
+<AccordionGroup>
+
+<Accordion title="My validator shows the wrong version on public explorers—how do I fix it?">
+If a public explorer like ccview.io or CantonLoop Lighthouse still shows an old version after a successful Helm upgrade, the problem is almost certainly the `--reuse-values` flag.
+
+Upgrade **without** `--reuse-values`:
+
+```bash
+helm upgrade validator splice-validator/splice-validator \
+  --version 0.5.4 \
+  -f validator-values.yaml \
+  --namespace validator
+```
+
+Verify the image tag after upgrading:
+
+```bash
+kubectl -n validator get deploy validator-app \
+  -o "jsonpath={.spec.template.spec.containers[0].image}"
+```
+
+The `--reuse-values` flag causes the old version configuration to persist in the release values even when you specify a new chart version.
+</Accordion>
+
+<Accordion title="What is the difference between the SV URL and the Scan URL?">
+These two URLs serve completely different purposes. Mixing them up is one of the most common onboarding mistakes.
+
+| URL type | Used for | Example format |
+|----------|----------|----------------|
+| **SV URL** | Validator onboarding and sponsorship | `https://sv.sv-2.global.canton.network.digitalasset.com` |
+| **Scan URL** | Exploring network data and transactions | `https://scan.sv-2.global.canton.network.digitalasset.com` |
+
+Put the **SV URL** in your `svSponsorAddress` configuration. Never use the Scan URL there.
+
+<Warning>
+Using the Scan URL in `svSponsorAddress` causes onboarding failures with errors like "Gave up getting app version". Double-check this before opening a support ticket.
+</Warning>
+</Accordion>
+
+<Accordion title="How do I enable pruning on my validator?">
+Add a pruning schedule to your `validator-values.yaml`:
+
+```yaml
+participantPruningSchedule:
+  cron: "0 */10 * * * ?"   # Every 10 minutes
+  maxDuration: 30m          # Maximum time per pruning run
+  retention: 90d            # Keep 90 days of history
+```
+
+**If you have a large history (first-time pruning on MainNet):** start with a longer retention and a higher `maxDuration` to avoid timeouts, then tighten the values over time:
+
+```yaml
+participantPruningSchedule:
+  cron: "0 */10 * * * ?"
+  maxDuration: 60m
+  retention: 180d
+```
+
+Verify pruning is running by polling the `/v2/state/latest-pruned-offsets` endpoint on your participant.
+</Accordion>
+
+<Accordion title="How do I check if my validator is healthy?">
+Use any of these three approaches.
+
+**HTTP health endpoints:**
+
+```bash
+# Validator app
+curl http://localhost/api/validator/readyz
+
+# Participant
+curl http://localhost:5003/health
+```
+
+**Kubernetes:**
+
+```bash
+kubectl get pods -n validator
+kubectl logs -n validator deployment/validator-app --tail=100
+```
+
+**Signs of a healthy validator:**
+- All pods are in `Running` state
+- Health endpoints return HTTP 200
+- Connected to the synchronizer
+- No persistent error messages in logs
+- Receiving liveness rewards on MainNet
+</Accordion>
+
+<Accordion title="What do I need to do during a network upgrade?">
+Network upgrades follow a coordinated schedule. Here is what to do when one is announced.
+
+<Steps>
+  <Step title="Check the target version">
+    Visit [canton.foundation/sv-network-status](https://canton.foundation/sv-network-status/) to confirm the required version.
+  </Step>
+  <Step title="Review the release notes">
+    Look for breaking changes, migration requirements, and any database rename instructions.
+  </Step>
+  <Step title="Take backups">
+    Snapshot your database and persistent volumes before upgrading. Export a node ID dump.
+  </Step>
+  <Step title="Upgrade your Helm chart or Docker images">
+    Update to match the network version. For version upgrades (for example, 0.4.x → 0.5.x), update the `databaseName` if the release notes require it.
+  </Step>
+  <Step title="Verify">
+    Confirm your validator rejoins the network and resumes normal operation.
+  </Step>
+</Steps>
+
+<Warning>
+Do not upgrade incrementally through intermediate versions. Go directly to the current network version.
+</Warning>
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Authentication & Security
+
+<AccordionGroup>
+
+<Accordion title="How do I configure OIDC authentication with Auth0 or Keycloak?">
+<Steps>
+  <Step title="Set up your OIDC provider">
+    Configure an application in Auth0 or Keycloak. Make sure it issues JWTs with the `daml_ledger_api` scope.
+  </Step>
+  <Step title="Populate your .env file">
+    ```bash
+    AUTH_URL="https://your-tenant.auth0.com"
+    AUTH_JWKS_URL="https://your-tenant.auth0.com/.well-known/jwks.json"
+    AUTH_WELLKNOWN_URL="https://your-tenant.auth0.com/.well-known/openid-configuration"
+    LEDGER_API_AUTH_AUDIENCE="https://ledger_api.your-domain.com"
+    VALIDATOR_ADMIN_USER="auth0|123456789"
+    WALLET_ADMIN_USER="auth0|123456789"
+    ```
+  </Step>
+  <Step title="Start the validator with authentication">
+    ```bash
+    ./start.sh -a
+    ```
+  </Step>
+</Steps>
+
+**Migrating from non-authenticated to authenticated:** stop your validator with `./stop.sh`, then restart with `./start.sh -a`. The validator operator user migrates automatically.
+</Accordion>
+
+<Accordion title="I am getting ACCESS_TOKEN_EXPIRED errors constantly—how do I fix it?">
+Your access token lifetime is probably too short. Newer Splice versions may require longer-lived tokens.
+
+**Auth0:** go to Applications → Your App → Settings → Advanced Settings → Access Token Lifetime and set it to 900 seconds (15 minutes) or higher.
+
+**Keycloak:** go to Realm Settings → Tokens → Access Token Lifespan and set it to 900 (15 minutes) or higher.
+
+Restart your validator after changing the token lifetime.
+
+**Recommended settings:**
+- Access token: 15–30 minutes
+- Refresh token: 24 hours
+
+The default 5-minute lifetime that many OIDC providers use is often insufficient for Canton validators, especially under high load or network latency.
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Transactions & Errors
+
+<AccordionGroup>
+
+<Accordion title="What does MEDIATOR_SAYS_TX_TIMED_OUT mean?">
+The mediator did not receive enough confirmations from all required parties within the timeout period.
+
+**Common causes:**
+1. A party has insufficient Canton Coin for traffic top-ups.
+2. One of the involved validators is down or unreachable.
+3. Temporary network latency.
+
+**Resolution:**
+1. Inspect the `unresponsiveParties` field in the error—it tells you exactly which party did not respond.
+2. Verify all involved validators are healthy.
+3. Top up Canton Coin if balances are low:
+
+```bash
+curl -X POST "http://localhost/api/validator/v0/admin/traffic/purchase" \
+  -H "Authorization: Bearer $TOKEN"
+```
+</Accordion>
+
+<Accordion title="Why am I getting 503 timeout errors when submitting commands?">
+A 503 response usually means the participant is overloaded. Check for database queue overflow first:
+
+```bash
+grep "DB_STORAGE_DEGRADATION" participant.log
+grep "queued tasks = 2000" participant.log
+```
+
+**Remedies:**
+1. Enable pruning to reduce database size.
+2. Increase database resources (IOPS, memory).
+3. Use the Participant Query Store (PQS) for read-heavy workloads.
+4. Add exponential backoff and retry logic in your application.
+
+If you're submitting many commands in a burst, consider batching or rate-limiting submissions.
+</Accordion>
+
+<Accordion title="What does ContentionOnSharedResources mean and how do I fix it?">
+Multiple transactions are competing for the same contract at the same time. One wins; the others are rejected with this error.
+
+This is expected behavior in concurrent environments. The correct fix is to retry with exponential backoff:
+
+```typescript
+async function submitWithRetry(command: Command, maxRetries = 5) {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await ledgerClient.submit(command);
+    } catch (error) {
+      if (error.code === "ABORTED" && attempt < maxRetries - 1) {
+        await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 100));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+```
+
+For high-contention workflows, consider redesigning your Daml model to split frequently-contested contracts into independent shards.
+</Accordion>
+
+<Accordion title="My transaction was rejected—how do I debug it?">
+<Steps>
+  <Step title="Capture the trace ID">
+    Every rejection includes a trace ID in the error response. Copy it.
+  </Step>
+  <Step title="Search your logs">
+    ```bash
+    grep "trace-id\":\"YOUR_TRACE_ID" participant.log validator.log
+    ```
+  </Step>
+  <Step title="Check common causes">
+    - The submitting party is not authorized as a signatory or controller.
+    - The referenced package has not been vetted on this network.
+    - The party has insufficient Canton Coin for traffic.
+    - The contract was already archived before your command arrived.
+    - The command timed out.
+  </Step>
+</Steps>
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Quickstart Issues
+
+<AccordionGroup>
+
+<Accordion title="The splice container keeps crashing—what should I do?">
+<Steps>
+  <Step title="Check the container logs">
+    ```bash
+    docker logs splice-validator-participant-1
+    ```
+  </Step>
+  <Step title="Verify Docker resources">
+    You need at least 8 GB of memory and 4 CPU cores allocated to Docker. Check your Docker Desktop settings or, for Colima, restart with:
+    ```bash
+    colima stop
+    colima start --memory 8 --cpu 4
+    ```
+  </Step>
+  <Step title="Check for configuration errors">
+    Review your `.env` file for typos or missing values.
+  </Step>
+  <Step title="Do a clean start">
+    ```bash
+    make clean
+    make setup && make build
+    make start
+    ```
+  </Step>
+</Steps>
+</Accordion>
+
+<Accordion title="make build fails with env_file type errors">
+**Error:**
+```
+'env_file[1]' expected type 'string', got unconvertible type 'map[string]interface {}'
+```
+
+**Cause:** Your Docker Compose version is below 2.26.0.
+
+**Fix:**
+
+```bash
+# Check your version
+docker compose version
+
+# Upgrade on Mac with Homebrew
+brew install docker-compose
+```
+
+Alternatively, update Docker Desktop to the latest release.
+</Accordion>
+
+<Accordion title="How long should the quickstart take to start up?">
+On hardware that meets the minimum requirements (8 GB RAM, 4 CPU cores):
+
+- **First run:** 10–15 minutes (image downloads, build steps)
+- **Subsequent runs:** 2–5 minutes
+
+If startup exceeds 20 minutes, check available system resources, Docker logs for errors, and your network connection for image downloads.
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Backup & Recovery
+
+<AccordionGroup>
+
+<Accordion title="How do I back up my validator's identity?">
+Export a node ID dump through the Canton Console. This produces a JSON file containing your participant ID, cryptographic key pairs (namespace, signing, encryption), an authorized store snapshot, and the version.
+
+<Warning>
+The node ID dump contains private keys. Encrypt it and store it following your organization's key management policies. Treat it with the same care as any other cryptographic secret.
+</Warning>
+</Accordion>
+
+<Accordion title="I have a node ID backup from an older version—can I still restore it?">
+Yes, but you may need to update the key names in the JSON. The format changed in version 0.4.x.
+
+**Old format (pre-0.4.x):**
+```json
+{
+  "keys": [
+    { "name": "participant-namespace" },
+    { "name": "participant-signing" },
+    { "name": "participant-encryption" }
+  ]
+}
+```
+
+**Current format:**
+```json
+{
+  "keys": [
+    { "name": "namespace" },
+    { "name": "signing" },
+    { "name": "encryption" }
+  ]
+}
+```
+
+Update the key names and the version field before attempting the restore.
+</Accordion>
+
+<Accordion title="What should I back up before upgrading?">
+Before any upgrade, collect the following:
+
+1. **Database snapshot** — take a PostgreSQL dump:
+   ```bash
+   pg_dump -h localhost -U cnadmin cantonnet_participant > backup.sql
+   ```
+2. **Persistent volume snapshots** — snapshot the validator and participant PVs in Kubernetes.
+3. **Node ID dump** — export through the Canton Console.
+4. **Configuration files** — `validator-values.yaml`, `.env` files, and any custom config.
+5. **Current state documentation** — record the current version, migration ID, and database names.
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Performance & Scaling
+
+<AccordionGroup>
+
+<Accordion title="How do I improve Ledger API performance?">
+Work through these options in order:
+
+1. **Enable pruning** to reduce the Active Contract Set (ACS) size:
+   ```yaml
+   participantPruningSchedule:
+     cron: "0 */10 * * * ?"
+     maxDuration: 30m
+     retention: 90d
+   ```
+
+2. **Use the Participant Query Store (PQS)** for read-heavy workloads. PQS offloads queries from the main participant process.
+
+3. **Increase database resources** — upgrade to gp3 storage on AWS, increase IOPS, add memory or CPU.
+
+4. **Tune connection pools** in your participant HOCON configuration.
+
+5. **Implement client-side batching and rate limiting** in your application.
+</Accordion>
+
+<Accordion title="My database is very large (350 GB or more)—is this normal?">
+Large databases are common on MainNet validators that have been running for a long time without pruning. Enable pruning and start with conservative settings to avoid overwhelming the database:
+
+```yaml
+participantPruningSchedule:
+  cron: "0 */10 * * * ?"
+  maxDuration: 60m
+  retention: 180d
+```
+
+Reduce `retention` gradually over subsequent weeks as the database shrinks. You can also run `VACUUM ANALYZE` on PostgreSQL to reclaim space after heavy pruning.
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Wallet & Canton Coin
+
+<AccordionGroup>
+
+<Accordion title="How do I top up Canton Coin for traffic?">
+**Via the Wallet UI:** navigate to your wallet and use the built-in top-up interface.
+
+**Via the Admin API:**
+```bash
+curl -X POST "http://localhost/api/validator/v0/admin/traffic/purchase" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json"
+```
+
+You can also configure automatic traffic top-ups in your validator configuration so that CC is purchased before your balance runs out.
+</Accordion>
+
+<Accordion title="How do I get test Canton Coin on DevNet or TestNet?">
+Both DevNet and TestNet provide faucet (tap) functionality:
+
+1. Open your wallet UI.
+2. Use the **Tap** button or faucet feature.
+3. Test CC is credited to your wallet immediately.
+
+<Note>
+Test CC has no real-world value. It exists only for testing on DevNet and TestNet.
+</Note>
+</Accordion>
+
+<Accordion title="My wallet balance shows 0 after an upgrade—is my Canton Coin lost?">
+Almost certainly not. A zero balance after an upgrade usually indicates a sync issue.
+
+<Steps>
+  <Step title="Wait for resync">
+    Validators need to process all historical events to display correct balances. This can take several hours after a major protocol upgrade.
+  </Step>
+  <Step title="Check for errors">
+    ```bash
+    grep "503\|UNAVAILABLE" logs-validator.log
+    ```
+  </Step>
+  <Step title="Verify component health">
+    Confirm all pods are running and health endpoints return 200.
+  </Step>
+  <Step title="Escalate if the problem persists">
+    If the balance is still zero after 24 hours, contact support with your logs and validator ID.
+  </Step>
+</Steps>
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Moving Between Environments
+
+<AccordionGroup>
+
+<Accordion title="How do I move from DevNet to TestNet to MainNet?">
+**DevNet → TestNet:**
+1. Request TestNet IP whitelisting.
+2. Update your configuration with new synchronizer URLs and SV sponsor address.
+3. Deploy fresh or migrate based on your use case.
+
+**TestNet → MainNet:**
+1. Complete the MainNet validator onboarding process.
+2. Request MainNet IP whitelisting.
+3. Follow the [MainNet onboarding documentation](/global-synchronizer/deployment/onboarding).
+4. Deploy with production-hardened configuration.
+
+<Warning>
+DevNet and TestNet data cannot be migrated to MainNet. Plan for a fresh deployment when you graduate to production.
+</Warning>
+</Accordion>
+
+<Accordion title="How do I check the current network version?">
+**Check the network status page:** visit [canton.foundation/sv-network-status](https://canton.foundation/sv-network-status/).
+
+**Check the version running on your own validator:**
+
+```bash
+# Kubernetes
+kubectl -n validator get deploy validator-app \
+  -o jsonpath='{.spec.template.spec.containers[0].image}'
+
+# Docker
+docker inspect validator-app --format='{{.Config.Image}}'
+```
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Support
+
+<AccordionGroup>
+
+<Accordion title="How do I contact support?">
+
+| Channel | Contact | Response |
+|---------|---------|----------|
+| **Discretionary email** | [da-support@digitalasset.com](mailto:da-support@digitalasset.com) | Best effort |
+| **Enterprise SLA** | [support@digitalasset.com](mailto:support@digitalasset.com) | SLA-based |
+| **Community Slack** | `#gsf-global-synchronizer-appdev` | Community |
+| **Forum** | [discuss.daml.com](https://discuss.daml.com) | Community |
+
+</Accordion>
+
+<Accordion title="What information should I include in a support ticket?">
+Include all of the following so that support can help you quickly:
+
+**Environment:**
+- Splice / Canton version
+- Deployment method (Docker Compose or Kubernetes)
+- Cloud provider and infrastructure details
+- Database setup
+
+**Issue details:**
+- Clear description of the problem and what you expected to happen
+- When the issue started and any changes you made before it occurred
+
+**Logs:**
+- Participant and validator log excerpts with timestamps
+- Relevant stack traces and error codes
+
+**Identifiers:**
+- Validator ID
+- Party IDs involved
+- Transaction IDs and trace IDs from error messages
+
+<Note>
+Redact private keys, passwords, and JWT tokens before sharing logs. Preserve error codes, correlation IDs, and timestamps.
+</Note>
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+<CardGroup cols={2}>
+
+<Card title="Troubleshooting Guide" icon="bug" href="/appdev/troubleshooting">
+  Detailed step-by-step resolution for common Canton development issues.
+</Card>
+
+<Card title="Error Code Reference" icon="circle-exclamation" href="/appdev/error-codes">
+  Daml compilation errors and Canton runtime error codes with causes and fixes.
+</Card>
+
+</CardGroup>

@@ -1,0 +1,288 @@
+---
+title: "Validator and Super Validator Roles Explained"
+sidebarTitle: "Validator Roles"
+description: "Understand the distinct roles of validators and Super Validators on Canton Network, what each is responsible for, and what the network handles automatically."
+---
+
+Operating a node on Canton Network means taking on a defined set of responsibilities while relying on the network to handle the rest. This page explains what a validator does, how it differs from a Super Validator, and what you need to plan for before you deploy. Understanding this boundary helps you scope your operational effort accurately and avoid trying to manage things the network already handles.
+
+---
+
+## The Two Node Types
+
+Canton Network has two distinct node types. Most organizations deploying on the network operate **validators**. Only a small number of major institutions are approved to operate **Super Validators**.
+
+<CardGroup cols={2}>
+
+<Card title="Validator" icon="server">
+  Hosts parties, stores contract data, and exposes Ledger API access to applications. Operated by enterprises, application developers, and service providers.
+</Card>
+
+<Card title="Super Validator" icon="shield">
+  Runs sequencer and mediator nodes, participates in BFT consensus and network governance. Operated by major institutions approved by the Canton Foundation.
+</Card>
+
+</CardGroup>
+
+---
+
+## What a Validator Does
+
+When you run a validator, you operate a **participant node** in the Canton Network. Your validator is the infrastructure that connects your parties and applications to the Global Synchronizer and to other participants on the network.
+
+```mermaid
+flowchart TB
+    subgraph YourResponsibility[Your Responsibility]
+        VAL[Validator Node]
+        PARTIES[Your Parties<br>Users, Applications]
+        OPS[Operations<br>Upgrades, Monitoring, Backup]
+    end
+
+    subgraph NetworkHandles[Network Handles]
+        SYNC[Global Synchronizer<br>Ordering, Mediation]
+        GOV[Governance<br>Parameters, Upgrades]
+        CONS[BFT Consensus<br>Among Super Validators]
+    end
+
+    PARTIES --> VAL
+    VAL <--> SYNC
+    OPS --> VAL
+```
+
+Your validator:
+
+1. **Hosts parties** — each user or application on your platform is represented as a party on your validator.
+2. **Stores contract data** — your validator is the authoritative store for the active contracts of the parties you host. Only you (and parties with visibility rights) can see this data.
+3. **Validates transactions** — when a transaction affects your parties, your validator checks it against Daml authorization rules before confirming.
+4. **Connects to the synchronizer** — your validator sends and receives messages through the Global Synchronizer to coordinate with other validators.
+5. **Exposes APIs** — your applications connect to your validator's Ledger API (gRPC or JSON) to submit commands and query the ledger.
+
+---
+
+## What a Super Validator Does
+
+Super Validators operate the infrastructure that makes the Global Synchronizer function. They are not just running validators—they are running the network itself.
+
+Super Validators:
+
+- Operate **sequencer nodes** that impose a canonical order on encrypted transaction messages.
+- Operate **mediator nodes** that aggregate confirmations from all required parties and enforce atomicity.
+- Run **BFT consensus** — reaching two-thirds majority agreement on message ordering before finalizing anything.
+- **Validate Canton Coin** transactions at the protocol level.
+- **Participate in governance** — vote on network parameter changes, protocol upgrades, and Super Validator admissions through on-chain governance.
+
+<Note>
+As a validator operator, you never need to run sequencer, mediator, or BFT consensus nodes. Those are exclusively the domain of Super Validators.
+</Note>
+
+---
+
+## Your Responsibilities as a Validator Operator
+
+### Infrastructure Operations
+
+You are responsible for keeping your validator running, up-to-date, and secure. This encompasses:
+
+| Responsibility | Description |
+|----------------|-------------|
+| **Availability** | Keep your validator running and connected. Your parties cannot transact while your node is offline. |
+| **Performance** | Provision sufficient compute, storage, and database IOPS for your workload. |
+| **Upgrades** | Apply version updates within the timeframes the network requires. |
+| **Monitoring** | Track health metrics, log errors, and respond to incidents. |
+| **Backup** | Back up your database and identity (node ID dump) regularly. |
+| **Security** | Harden your infrastructure, protect your party keys, and control API access. |
+
+---
+
+### Version Currency
+
+The Global Synchronizer upgrades frequently. Validators that fall behind are disconnected.
+
+| Update type | Required action window |
+|-------------|----------------------|
+| **Security patches** | Within one week |
+| **Minor updates** | Within two weeks |
+| **Major version upgrades** | Before the network-announced deadline |
+
+<Warning>
+Validators running outdated versions risk disconnection from the network. Subscribe to the `lists.sync.global` mailing list and monitor the `#validator-operations` Slack channel so you never miss an announcement.
+</Warning>
+
+---
+
+### Traffic and Canton Coin
+
+Every transaction your parties initiate consumes network traffic, which you pay for by burning Canton Coin. You are responsible for:
+
+- Maintaining a CC balance sufficient for your transaction volume.
+- Topping up traffic before it runs out (automatic top-up can be configured).
+- Monitoring and optimizing traffic usage to manage costs.
+
+---
+
+### Party Management
+
+Your validator is the custodian of your parties' data.
+
+- **Onboard parties** as your users and applications need ledger identities.
+- **Manage party keys** — these cryptographic keys authorize your parties' actions. Protect them accordingly.
+- **Control access** — determine who can act as which parties on your platform.
+- **Data custody** — your parties' contract data lives on your validator. You are responsible for its availability and integrity.
+
+---
+
+## What You Are NOT Responsible For
+
+The Global Synchronizer handles a significant portion of the complexity for you.
+
+| Function | Who handles it |
+|----------|---------------|
+| **Transaction ordering** | Synchronizer sequencer (Super Validators) |
+| **Confirmation aggregation** | Synchronizer mediator (Super Validators) |
+| **BFT consensus** | Super Validators |
+| **Network parameters** | Canton Foundation governance |
+| **Upgrade coordination** | Canton Foundation and Super Validators |
+| **Protocol-level DoS protection** | Synchronizer operators |
+| **Network-wide security** | Canton/Splice development team |
+
+You do not run consensus nodes, verify all network transactions, participate in governance votes, or operate synchronizer infrastructure.
+
+---
+
+## Operating Models
+
+You have two primary options for deploying your validator.
+
+<CardGroup cols={2}>
+
+<Card title="Self-Hosted" icon="building">
+  Run your own validator infrastructure on your own or cloud servers. You get full control and full responsibility—infrastructure, operations, upgrades, and security are yours to manage. Best for organizations with DevOps capacity or specific compliance requirements.
+</Card>
+
+<Card title="Node-as-a-Service" icon="cloud">
+  A provider hosts and manages your validator. You retain configuration control; the provider handles operations and upgrades. Best for teams focused on application development without dedicated infrastructure expertise.
+</Card>
+
+</CardGroup>
+
+---
+
+## Availability and Maintenance
+
+Plan your validator for high availability. Your parties cannot transact while your node is offline—any downtime directly impacts your users.
+
+| Metric | Guidance |
+|--------|----------|
+| **Uptime target** | Plan for 99%+ availability |
+| **Planned maintenance** | Schedule during low-traffic periods |
+| **Incident response** | Monitor continuously and respond promptly |
+
+<Note>
+Coordinate maintenance windows with your users. A validator offline for a routine upgrade has the same immediate effect as an unplanned outage from your users' perspective.
+</Note>
+
+---
+
+## Security Responsibilities
+
+Your security scope covers everything you operate. The network operators cover what they operate.
+
+**Your scope:**
+
+| Asset | Your responsibility |
+|-------|---------------------|
+| **Validator infrastructure** | Hardening, patching, access control |
+| **Party keys** | Secure generation, storage, and rotation |
+| **Database** | Encryption at rest, access control, backup |
+| **API access** | Authentication, authorization, TLS termination |
+| **Network perimeter** | Firewall rules, DDoS mitigation |
+
+**Not your scope:**
+
+| Asset | Handled by |
+|-------|-----------|
+| **Synchronizer security** | Super Validators |
+| **Protocol security** | Canton/Splice development team |
+| **Network-wide DoS protection** | Synchronizer operators |
+
+---
+
+## Compliance Considerations
+
+Canton's privacy model is designed to support compliance by ensuring that contract data stays with entitled parties only. However, you remain responsible for your own regulatory obligations.
+
+| Consideration | Action |
+|---------------|--------|
+| **Data residency** | Ensure your validator is deployed in a jurisdiction that meets your requirements. |
+| **Audit requirements** | Maintain logs and records sufficient for your audit obligations. |
+| **KYC / AML** | Implement these controls for your parties if required by your jurisdiction. |
+| **Regulatory reporting** | Build the reporting capabilities your business requires. |
+
+---
+
+## Operational Costs
+
+Running a validator involves infrastructure, network, and operational expenses.
+
+| Category | Typical range |
+|----------|--------------|
+| **Compute** | $200–$2,000/month depending on workload |
+| **Database** | $100–$500/month |
+| **Network egress** | $50–$200/month |
+| **Storage** | Varies with contract volume and retention |
+| **Canton Coin (traffic)** | Variable, based on transaction volume and size |
+| **Personnel** | Time for monitoring, upgrades, and incident response |
+
+---
+
+## Becoming a Validator
+
+<Steps>
+  <Step title="Check technical prerequisites">
+    You need a team capable of operating containerized services, infrastructure that meets the [requirements](/global-synchronizer/deployment/prerequisites), and a budget for Canton Coin traffic fees.
+  </Step>
+  <Step title="Contact a Super Validator sponsor">
+    Super Validator sponsorship is required for onboarding. Review the list at [canton.foundation](https://canton.foundation) and reach out to a sponsor.
+  </Step>
+  <Step title="Prepare your infrastructure">
+    Build out your environment according to the infrastructure requirements.
+  </Step>
+  <Step title="Complete the onboarding process">
+    Provide your egress IP, receive your onboarding secret, deploy your validator, and verify connectivity.
+  </Step>
+  <Step title="Begin operations">
+    Monitor your node, maintain your CC balance, and keep pace with network upgrades.
+  </Step>
+</Steps>
+
+---
+
+## Support Channels
+
+<CardGroup cols={2}>
+
+<Card title="Community" icon="slack">
+  `#validator-operations` on Slack for peer support. [forum.canton.network](https://forum.canton.network/) for technical questions.
+</Card>
+
+<Card title="Commercial support" icon="headset">
+  Best-effort: [da-support@digitalasset.com](mailto:da-support@digitalasset.com). Enterprise SLA: [support@digitalasset.com](mailto:support@digitalasset.com).
+</Card>
+
+</CardGroup>
+
+---
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Global Synchronizer Overview" icon="globe" href="/global-synchronizer/overview">
+  Understand the network architecture and how the Global Synchronizer works.
+</Card>
+
+<Card title="Installing the Daml SDK" icon="wrench" href="/global-synchronizer/installing-sdk">
+  Set up your development environment before deploying to a live network.
+</Card>
+
+</CardGroup>

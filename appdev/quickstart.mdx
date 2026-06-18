@@ -1,0 +1,368 @@
+---
+title: "Canton Network Full-Stack Quickstart"
+sidebarTitle: "Quickstart"
+description: "Install the CN Quickstart, run the licensing demo, and explore your first Daml smart contract in a live local Canton Network."
+---
+
+The CN Quickstart is a complete, runnable Canton Network application that gives you a working full-stack codebase to learn from and extend. It includes a Daml smart contract model, a TypeScript backend, a React frontend, and a local Canton Network (LocalNet) with a participant node, synchronizer, and Super Validator simulation. By the end of this guide you will have the demo running and will have walked through a complete licensing workflow on-ledger.
+
+<Note>
+The Quickstart is scaffolding, not a production template. It is designed to help you understand Canton patterns. Review and adapt the technology choices to your specific requirements before building production software.
+</Note>
+
+## Prerequisites
+
+Before you start, make sure the following are installed and running on your machine.
+
+### System requirements
+
+<CardGroup cols={2}>
+
+<Card title="Docker Desktop" icon="docker" href="https://www.docker.com/products/docker-desktop/">
+  The Quickstart is fully Dockerized. Allocate at least **8 GB of memory** to Docker Desktop for a stable LocalNet.
+</Card>
+
+<Card title="Nix" icon="terminal" href="https://nixos.org/download/">
+  Used to install and pin the Daml SDK version. Nix ensures every developer on your team uses identical tooling.
+</Card>
+
+</CardGroup>
+
+You also need:
+
+- [Curl](https://curl.se/download.html) — for downloading artifacts
+- [Direnv](https://direnv.net/docs/installation.html) — for per-directory environment variables
+- **Windows users**: install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) with administrator privileges and run all commands inside it
+
+### Check for Nix
+
+```bash
+nix --version
+```
+
+If this returns something like `nix (Nix) 2.25.2`, you are ready. If not, install Nix:
+
+<Tabs>
+  <Tab title="macOS">
+    ```bash
+    sh <(curl -L https://nixos.org/nix/install)
+    ```
+  </Tab>
+  <Tab title="Linux / WSL 2">
+    ```bash
+    sh <(curl -L https://nixos.org/nix/install) --daemon
+    ```
+  </Tab>
+</Tabs>
+
+## Installation
+
+<Steps>
+
+### Clone the repository
+
+Clone the CN Quickstart and allow direnv to load the environment:
+
+```bash
+git clone https://github.com/digital-asset/cn-quickstart.git
+cd cn-quickstart
+direnv allow
+```
+
+### Verify Docker is running
+
+```bash
+docker info
+docker login
+```
+
+The `docker login` command requires your Docker Hub username and password (or a Personal Access Token). It should print `Login Succeeded`.
+
+### Install the Daml SDK
+
+From inside the `quickstart/` subdirectory, install the pinned Daml SDK version:
+
+```bash
+cd quickstart
+make install-daml-sdk
+```
+
+The SDK is several hundred megabytes. This step can take a few minutes on the first run.
+
+### Configure LocalNet
+
+Run the interactive setup tool to configure your local environment:
+
+```bash
+make setup
+```
+
+When prompted, use these settings for the demo:
+
+| Prompt | Recommended value |
+|--------|-------------------|
+| Enable Observability? | `n` (disable unless you have ≥ 8 GB free for Docker) |
+| Enable OAUTH2? | `y` |
+| Specify a party hint | Press Enter to accept the default |
+| Enable TEST MODE? | `n` |
+
+You can re-run `make setup` at any time to change these settings.
+
+### Build the application
+
+```bash
+make build
+```
+
+A successful build prints a summary of compiled Daml packages and Docker image builds.
+
+### Start log collection
+
+Open a **new terminal window**, navigate to the `quickstart/` directory, and start capturing logs:
+
+```bash
+make capture-logs
+```
+
+Leave this terminal open. It collects structured logs from all containers for debugging.
+
+### Start the application
+
+Return to your original terminal and start Canton and all application services:
+
+```bash
+make start
+```
+
+Wait until all containers report healthy. This typically takes 60–90 seconds on first start.
+
+</Steps>
+
+## Run the demo
+
+The demo walks through a complete licensing workflow between two parties: an **AppProvider** who sells licenses and an **AppUser** who buys them. Payments are made in Canton Coin (CC) through the Canton Wallet.
+
+### Open the application
+
+Open an incognito browser window and navigate to:
+
+```
+http://app-provider.localhost:3000
+```
+
+Or from the `quickstart/` directory:
+
+```bash
+make open-app-ui
+```
+
+<Note>
+**Safari users** may need to manually add `app-provider.localhost` to `/etc/hosts`:
+
+```bash
+sudo nano /etc/hosts
+# Add this line:
+127.0.0.1   app-provider.localhost
+```
+
+Save, close, and restart Safari.
+</Note>
+
+### Log in as AppProvider
+
+<Tabs>
+  <Tab title="Without OAUTH2">
+    Enter `app-provider` in the User field on the login screen.
+  </Tab>
+  <Tab title="With OAUTH2">
+    Click **Login with Keycloak**, then enter:
+    - Username: `app-provider`
+    - Password: `abc123`
+  </Tab>
+</Tabs>
+
+### Create an app install request
+
+Open a terminal from `quickstart/` and run:
+
+```bash
+make create-app-install-request
+```
+
+This submits a Daml transaction on behalf of the AppUser, creating an `AppInstallRequest` contract on the ledger.
+
+Back in the browser, navigate to **AppInstalls**. The request appears in the list. Click **Accept**.
+
+### Create a license
+
+Click **Create License**. The license is created in an *expired* state — by design, Daml contracts model the business rule that a license must be explicitly renewed before it is active.
+
+Navigate to **Licenses → Renewals** and click **New** to open the renewal modal. Fill in:
+
+- Number of days to renew
+- License fee (in CC)
+- Prepare time and settle time
+- A description (required)
+
+Click **Issue License Renewal Request**.
+
+### Pay for the renewal
+
+Navigate to the Canton Wallet at `http://wallet.localhost:2000/allocations`. Log in as `app-user` (password `abc123` if using OAUTH2).
+
+If your wallet balance is zero, enter an amount and click **TAP** to add test CC.
+
+Go to **Allocations** and accept the allocation request before the "Allocate before" time expires. Once accepted, a new entry appears under Allocations showing the `licenseFeePayment`.
+
+### Complete the renewal
+
+Return to the app as `AppProvider`. Go to **Licenses → Renewals** and click the green **Complete Renewal** button. A confirmation message confirms the renewal succeeded.
+
+Log out as `AppProvider` and log in as `AppUser`. The license now appears as **active**.
+
+## Explore the running system
+
+With the application running, you can inspect the ledger state using two developer tools.
+
+### Canton Console
+
+The Canton Console lets you connect directly to participant nodes and inspect synchronizer state:
+
+```bash
+make canton-console
+```
+
+Try these commands inside the console:
+
+```
+participants        # List all participants with details
+participants.all    # List all participant references
+`app-user`          # Connect to the app-user validator
+`app-provider`      # Connect to the app-provider validator
+`sv`                # Connect to the Super Validator (simulates Global Synchronizer)
+health.status       # Check the health of all validators
+```
+
+### Daml Shell
+
+The Daml Shell connects to the PQS database of the AppProvider's participant and lets you query active contracts in SQL-like syntax:
+
+```bash
+make shell
+```
+
+Try these commands:
+
+```
+active
+# Lists all active contract types and counts
+
+active quickstart-licensing:Licensing.License:License
+# Shows all active license contracts with their fields
+
+active quickstart-licensing:Licensing.License:LicenseRenewalRequest
+# Shows pending renewal requests
+
+archives quickstart-licensing:Licensing.AppInstall:AppInstallRequest
+# Shows archived (completed) install requests
+```
+
+### Canton Coin Scan
+
+Explore the CC ledger at `http://scan.localhost:4000/`:
+
+- **Activity** — total CC balance and validator rewards
+- **Network Info** — Super Validator identification
+- **Validators** — confirms your local validator is registered
+
+## Your first Daml contract
+
+The licensing workflow you just ran is powered by Daml contracts. Open `quickstart/daml/Licensing/License.daml` to see the actual contract that was created and renewed. Here is a simplified version of the core `License` template to orient you:
+
+```haskell
+module Licensing.License where
+
+template License
+  with
+    provider   : Party     -- the application provider (signatory)
+    user       : Party     -- the licensed user (signatory)
+    licenseId  : Text      -- unique identifier for the license
+    expiresAt  : Optional Time  -- None when expired, Some time when active
+  where
+    signatory provider, user
+
+    -- The provider can create a renewal request
+    nonconsuming choice RequestRenewal : ContractId LicenseRenewalRequest
+      with
+        fee      : Decimal
+        duration : RelTime
+      controller provider
+      do
+        create LicenseRenewalRequest with
+          provider
+          user
+          licenseId
+          fee
+          duration
+
+    -- The provider completes the renewal after payment is confirmed
+    choice CompleteRenewal : ContractId License
+      with
+        newExpiry : Time
+      controller provider
+      do
+        archive self
+        create this with expiresAt = Some newExpiry
+```
+
+Notice the key Canton patterns:
+
+- **`signatory provider, user`** — both parties must authorize creation. Neither can be put on a contract without consent.
+- **`nonconsuming choice`** — `RequestRenewal` does not archive the license; the license stays active while the renewal is pending.
+- **`controller provider`** — only the provider can call `CompleteRenewal`, enforced by the protocol, not by runtime checks.
+- **Archive and create** — `CompleteRenewal` archives the old license and creates a new one with an updated expiry. This is how state changes work in Daml.
+
+## Shut down
+
+When you are finished:
+
+```bash
+make stop && make clean-all
+```
+
+Run `clean-all` at the end of every development session to avoid stale container state on the next start.
+
+If Canton Console or Daml Shell are open, close them first:
+
+- Canton Console: type `exit`
+- Daml Shell: type `quit`
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Daml Language Fundamentals" icon="book" href="/appdev/daml/language-fundamentals">
+  Learn Daml's type system, functions, and control flow before writing your own contracts.
+</Card>
+
+<Card title="Contract Templates" icon="file-contract" href="/appdev/daml/contract-templates">
+  Deep dive into templates — the building blocks of every Canton smart contract.
+</Card>
+
+<Card title="Choices and Authorization" icon="key" href="/appdev/daml/choices-and-authorization">
+  Understand how choices delegate rights and how the authorization model protects every party.
+</Card>
+
+<Card title="Quickstart Project Structure" icon="folder-tree" href="/appdev/quickstart">
+  Understand how the Quickstart codebase is organized across Daml, backend, and frontend layers.
+</Card>
+
+</CardGroup>
+
+## Connecting to DevNet
+
+The LocalNet deployment runs entirely on your machine. To connect to the public Canton Network for staging tests:
+
+1. Access to a Super Validator (SV) node that is allowlisted on the Canton Network is required.
+2. Contact your sponsoring SV agent for VPN connection information.
+3. See the [validator onboarding documentation](/global-synchronizer/deployment/onboarding) and the [CF list of SV nodes](https://sync.global/sv-network/) for details.

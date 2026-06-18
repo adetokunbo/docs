@@ -1,0 +1,165 @@
+---
+title: "Global Synchronizer Overview: What It Is"
+sidebarTitle: "Overview"
+description: "Learn what the Canton Network Global Synchronizer is, how it enables privacy-preserving interoperability, and who operates its infrastructure."
+---
+
+The Global Synchronizer is the shared coordination layer at the heart of Canton Network. It lets independent blockchain applications execute atomic transactions across sovereign ledgers—without sacrificing data privacy or organizational control. This page explains what it is, how it works, and who the key actors are.
+
+<CardGroup cols={2}>
+
+<Card title="Validator Roles" icon="user-gear" href="/global-synchronizer/validator-roles">
+  Understand the responsibilities of validators and Super Validators.
+</Card>
+
+<Card title="Installing the Daml SDK" icon="wrench" href="/global-synchronizer/installing-sdk">
+  Set up your development environment to build on the Global Synchronizer.
+</Card>
+
+</CardGroup>
+
+---
+
+## What Is Canton Network?
+
+Canton Network is the first privacy-enabled interoperable blockchain network, designed for regulated, real-world assets. Unlike networks that broadcast all transaction data to all participants, Canton keeps each party's data private—only the parties involved in a transaction can see its contents.
+
+Applications built on Canton Network can use the Global Synchronizer to execute atomic transactions across sovereign blockchains. This means a workflow that spans multiple organizations and multiple ledgers can succeed or fail as a single unit, with no third party needing to see the underlying data.
+
+---
+
+## What Is the Global Synchronizer?
+
+The Global Synchronizer is a decentralized, transparently governed interoperability service for Canton Network. It provides two core functions:
+
+1. **Transaction ordering** — it establishes a canonical order for messages across all connected participants using a Byzantine Fault Tolerant (BFT) consensus protocol that requires a two-thirds majority to confirm each message.
+2. **Transaction mediation** — it aggregates confirmations from all required parties and ensures that either all parties commit to a transaction or none do.
+
+Its open-source implementation is maintained in the [Splice repository](https://github.com/canton-network/splice).
+
+<Note>
+The Global Synchronizer does not see the content of the transactions it sequences. It only sees encrypted messages. Privacy is preserved at the protocol level.
+</Note>
+
+---
+
+## How the Global Synchronizer Fits Into Canton Network
+
+Canton Network is a "network of networks." Each organization runs its own validator node and stores only the contract data relevant to the parties it hosts. The Global Synchronizer coordinates across these independently operated nodes without requiring any single node to hold all the data.
+
+```mermaid
+flowchart TB
+    subgraph OrgA[Organization A]
+        VAL_A[Validator Node A]
+    end
+
+    subgraph OrgB[Organization B]
+        VAL_B[Validator Node B]
+    end
+
+    subgraph OrgC[Organization C]
+        VAL_C[Validator Node C]
+    end
+
+    subgraph GS[Global Synchronizer]
+        SEQ[Sequencer<br>Orders messages]
+        MED[Mediator<br>Aggregates confirmations]
+    end
+
+    VAL_A <--> SEQ
+    VAL_B <--> SEQ
+    VAL_C <--> SEQ
+    SEQ <--> MED
+```
+
+When Organization A initiates a transaction that also involves Organization B, both validators receive the transaction via the sequencer, validate it against their local data, and submit confirmations to the mediator. The mediator either finalizes the transaction for all parties or rejects it for all parties—there is no partial commit.
+
+---
+
+## Super Validators
+
+Super Validators form the backbone of the Global Synchronizer. They operate the infrastructure that makes decentralized coordination possible.
+
+**What Super Validators do:**
+
+- Run the sequencer and mediator nodes that order and confirm transactions
+- Participate in BFT consensus to protect the network against Byzantine failures
+- Validate Canton Coin transactions
+- Participate in network governance and decision-making
+
+Super Validators are major institutions and approved operators that have gone through a rigorous onboarding process. They are organized and represented through the Canton Foundation.
+
+---
+
+## Validators
+
+Validators are the nodes operated by application developers, enterprises, and service providers. Each validator hosts parties, stores their contract data, and provides Ledger API access to applications.
+
+**What validators do:**
+
+- Host parties for users and applications
+- Validate transactions affecting their parties
+- Record activity to earn Canton Coin minting rights
+- Facilitate network connectivity for their users
+- Coordinate with the Global Synchronizer for cross-party transactions
+
+Unlike Super Validators, regular validators do not run sequencer or mediator infrastructure, participate in BFT consensus, or have governance votes. Their responsibility is to operate a reliable, up-to-date participant node.
+
+---
+
+## The Canton Foundation
+
+The [Canton Foundation](https://sync.global) was created in partnership with the Linux Foundation to coordinate the governance of the Global Synchronizer and grow its ecosystem. The Foundation:
+
+- Provides transparency into Super Validator governance and operations
+- Operates its own Super Validator node
+- Participates in governance votes on behalf of its members
+- Publishes network status and version information at [canton.foundation](https://canton.foundation)
+
+---
+
+## Canton Coin and Tokenomics
+
+Canton Coin (CC) is the Global Synchronizer's native utility token. It incentivizes application builders, users, and infrastructure providers to participate in and grow the network. The system uses a **burn-mint equilibrium** mechanism designed to stabilize the token's value around the actual utility it provides.
+
+| Mechanism | Description |
+|-----------|-------------|
+| **Fee burning** | Users pay fees denominated in USD by burning Canton Coin. Burned coins are removed from circulation rather than paid to any central party. |
+| **Minting rewards** | Validators, Super Validators, and application providers earn minting rights in return for their contributions—operating infrastructure, facilitating transactions, and staying live on the network. |
+| **Liveness incentives** | Validators that maintain uptime and remain ready to serve traffic receive a liveness bonus even if they have not consumed their full minting allowance through direct activity. |
+| **Dynamic equilibrium** | Over time, coins burned (reflecting actual usage) roughly balance coins minted (subject to a predetermined maximum minting curve). High usage burns more coins; lower usage increases supply until balance is restored. |
+
+<Tip>
+To understand the fee calculation and minting mechanics in detail, see the [Canton Network white paper](https://www.digitalasset.com/hubfs/Canton/Canton%20Network%20-%20White%20Paper.pdf) and the [Canton Coin white paper](https://www.digitalasset.com/hubfs/Canton%20Network%20Files/Documents%20(whitepapers%2c%20etc...)/Canton%20Coin_%20A%20Canton-Network-native%20payment%20application.pdf).
+</Tip>
+
+---
+
+## Network Environments
+
+The Global Synchronizer operates across four environments that mirror the stages of a typical development and deployment lifecycle.
+
+| Environment | Purpose | Access | Canton Coin value |
+|-------------|---------|--------|-------------------|
+| **LocalNet** | Development on your own machine | None needed | No (test CC) |
+| **DevNet** | Integration testing | VPN + Super Validator sponsorship | No (faucet CC) |
+| **TestNet** | Staging / pre-production | IP whitelist required | No (faucet CC) |
+| **MainNet** | Production | IP whitelist + full onboarding | Yes (real value) |
+
+Start with LocalNet for development, progress to DevNet for integration testing, use TestNet for staging, and graduate to MainNet for production.
+
+---
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Validator Roles" icon="user-gear" href="/global-synchronizer/validator-roles">
+  Learn what you are responsible for as a validator operator and what the network handles for you.
+</Card>
+
+<Card title="Installing the Daml SDK" icon="wrench" href="/global-synchronizer/installing-sdk">
+  Install a compatible Daml SDK version and set up your development environment.
+</Card>
+
+</CardGroup>

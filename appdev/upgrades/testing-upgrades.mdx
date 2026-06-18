@@ -1,0 +1,223 @@
+---
+title: "Testing Smart Contract Upgrades"
+sidebarTitle: "Testing Upgrades"
+description: "Verify upgrade compatibility with type-level checks, workflow tests, Daml Script scenarios, and CI regression testing."
+---
+
+Upgrading Daml packages across a distributed network leaves no room for guesswork. You need to verify both that the compiler accepts the upgrade and that workflows continue to function correctly with mixed package versions. This page covers two complementary levels of testing: type-level compatibility checks and workflow-level integration tests.
+
+## Type-Level Compatibility Tests
+
+A type-level compatibility test checks whether the old and new versions of a package with the same name can coexist without breaking. The easiest way to test this during development is to use the `dpm upgrade-check` command.
+
+In CI, run this check by uploading both old and new versions to a fresh participant node:
+
+<Steps>
+  <Step title="Build the v2 DAR">
+    ```bash
+    dpm build
+    ```
+  </Step>
+  <Step title="Start a sandbox">
+    ```bash
+    dpm sandbox &
+    SANDBOX_PID=$!
+    until curl -sf http://localhost:7575/livez; do sleep 2; done
+    ```
+  </Step>
+  <Step title="Upload the production v1 DAR">
+    ```bash
+    curl -X POST "http://localhost:7575/v2/packages" \
+      -H "Content-Type: application/octet-stream" \
+      --data-binary @artifacts/com-example-licensing-1.0.0.dar
+    ```
+  </Step>
+  <Step title="Upload the v2 DAR">
+    If this upload succeeds without errors, type-level compatibility is confirmed:
+
+    ```bash
+    curl -X POST "http://localhost:7575/v2/packages" \
+      -H "Content-Type: application/octet-stream" \
+      --data-binary @.daml/dist/com-example-licensing-2.0.0.dar
+    ```
+  </Step>
+</Steps>
+
+Store your production v1 DAR in a dedicated artifact repository (or in source control, given their small size of typically under 1 MB) so CI always has access to the exact file that counterparties have uploaded to their validators.
+
+## Workflow-Level Compatibility Tests
+
+A workflow-level compatibility test verifies that core business processes continue to function correctly after an upgrade. A basic integration test follows these steps:
+
+1. Start the application with v2 software, but upload only the v1 DAR to test backward compatibility.
+2. Initialize the application and start one instance of every core workflow.
+3. Upload the v2 DAR.
+4. Update the configuration to instruct the backends to start using the v2 DAR.
+5. Verify that the workflows remain in the correct state and can continue without issues.
+
+For more complex upgrades, additional tests may be needed.
+
+## Daml Script Upgrade Tests
+
+Write Daml Script tests that explicitly test cross-version scenarios.
+
+### Creating v1 Contracts, Reading with v2
+
+```haskell
+module Test.Upgrade where
+
+import Daml.Script
+import Main
+import DA.Date
+
+-- Simulate a v1 contract (expiryDate = None) being read by v2 code
+testV1ContractReadByV2 : Script ()
+testV1ContractReadByV2 = do
+  provider <- allocateParty "Provider"
+  user     <- allocateParty "User"
+
+  -- Create a contract in the v1 style (no expiryDate)
+  licenseId <- submit provider do
+    createCmd License with
+      provider   = provider
+      user       = user
+      licenseNum = 1
+      expiryDate = None   -- v1-compatible: None is the implicit default
+
+  -- v2 code can fetch this contract successfully
+  Some license <- queryContractId user licenseId
+  assert (license.expiryDate == None)      -- v1 contracts have no expiry
+  assert (license.licenseNum == 1)
+```
+
+### Exercising v2 Choices on Existing Contracts
+
+```haskell
+-- Verify that v2 choices work on contracts created without the new fields
+testNewChoiceOnOldContract : Script ()
+testNewChoiceOnOldContract = do
+  provider <- allocateParty "Provider"
+  user     <- allocateParty "User"
+
+  -- Create a v1-style license
+  licenseId <- submit provider do
+    createCmd License with
+      provider   = provider
+      user       = user
+      licenseNum = 2
+      expiryDate = None
+
+  -- Exercise the new v2 Renew choice — this should succeed
+  newLicenseId <- submit user do
+    exerciseCmd licenseId License_Renew with
+      newExpiry = date 2026 Jun 1
+
+  -- The resulting contract has the expiry set
+  Some renewed <- queryContractId user newLicenseId
+  assert (renewed.expiryDate == Some (date 2026 Jun 1))
+  assert (renewed.licenseNum == 2)   -- unchanged field preserved
+
+  -- Original v1 choice also still works on v2 contracts
+  submit provider do
+    exerciseCmd newLicenseId License_Expire
+```
+
+### Testing Incompatible Downgrades
+
+True cross-version downgrade testing requires uploading both v1 and v2 DARs to a Sandbox and exercising contracts across version boundaries. This cannot be done in a single Daml Script test because Daml Script runs within a single package version.
+
+Use the workflow-level testing approach instead: upload both DARs to a Sandbox, create contracts with v2 data (non-`None` optional fields), then verify that v1 code fails to fetch them as expected. This confirms that the fail-explicit safety guarantee works correctly.
+
+## Regression Testing
+
+Every upgrade should run your full existing test suite against the new package version. Your v1 tests should pass unchanged when run against v2 — if they don't, you have a backward-compatibility issue.
+
+Structure your test packages so that regression tests are separate from upgrade-specific tests:
+
+```text
+daml/
+├── v1/              # Production v1
+├── v2/              # Production v2
+└── test/
+    ├── regression/  # Existing tests, run against v2
+    └── upgrade/     # New tests for cross-version scenarios
+```
+
+Run the regression suite against v2:
+
+```bash
+cd daml/test/regression
+# Update daml.yaml to reference v2 as a dependency
+dpm test
+```
+
+If any regression test fails against v2, you've found a backward-compatibility problem before deployment.
+
+## CI Integration
+
+Add upgrade testing to your CI pipeline as a separate stage that runs after the standard build and test:
+
+```bash
+# Standard build and test
+dpm build
+dpm test
+
+# Upgrade compatibility check
+dpm sandbox &
+SANDBOX_PID=$!
+
+# Wait for sandbox to be ready
+until curl -sf http://localhost:7575/livez; do sleep 2; done
+
+# Upload production v1 DAR from artifact repository
+curl -X POST "http://localhost:7575/v2/packages" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @artifacts/v1.dar
+
+# Upload v2 DAR — if this succeeds, type-level compatibility is confirmed
+curl -X POST "http://localhost:7575/v2/packages" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @.daml/dist/your-app-2.0.0.dar
+
+# Run upgrade-specific Daml Script tests
+cd daml/test/upgrade
+dpm test
+
+# Run workflow-level integration tests against the sandbox with both DARs loaded
+./gradlew test --tests "*UpgradeIntegration*"
+
+kill $SANDBOX_PID
+```
+
+<Tip>
+Store your production v1 DAR in source control alongside your DAR artifact. Because DARs are typically under 1 MB and are deterministically built, they make excellent immutable reference artifacts for compatibility tests.
+</Tip>
+
+## Checklist Before Deploying an Upgrade
+
+Before promoting a v2 upgrade to any environment:
+
+- [ ] `dpm build` with the `upgrades` field succeeds (compiler validates compatibility)
+- [ ] Type-level compatibility confirmed by uploading both DARs to a fresh Sandbox
+- [ ] Existing Daml Script regression tests pass against v2
+- [ ] New cross-version workflow tests cover key scenarios
+- [ ] Backend handles both v1 and v2 contracts correctly
+- [ ] Frontend displays v2 fields when present, degrades gracefully when `None`
+- [ ] Migration automation (if any) tested against a realistic data set
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Deploying Upgrades" icon="rocket" href="/appdev/upgrades/deployment">
+    Rolling out tested upgrades across environments and coordinating with counterparties.
+  </Card>
+  <Card title="Writing Upgrades" icon="pen" href="/appdev/upgrades/writing-upgrades">
+    Step-by-step tutorial for creating a v2 package.
+  </Card>
+  <Card title="CI/CD Integration" icon="arrows-rotate" href="/appdev/deployment/ci-cd">
+    Full CI pipeline structure including the upgrade compatibility stage.
+  </Card>
+  <Card title="Upgrades Overview" icon="book" href="/appdev/upgrades/overview">
+    The upgrade model, compatibility rules, and when to use SCU.
+  </Card>
+</CardGroup>

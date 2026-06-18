@@ -1,0 +1,143 @@
+---
+title: "Canton dApp SDK Overview"
+sidebarTitle: "Overview"
+description: "The Canton dApp SDK lets browser-based frontends connect to user wallets, list accounts, and submit signed Daml transactions via a standard provider API."
+---
+
+The Canton dApp SDK (`@canton-network/dapp-sdk`) is a TypeScript library designed for browser-based decentralised applications. It provides a high-level interface that abstracts wallet discovery, session management, and transaction submission — so your frontend can focus on application logic rather than the mechanics of the Canton provider protocol.
+
+## What the dApp SDK does
+
+<CardGroup cols={2}>
+
+<Card title="Wallet Discovery" icon="magnifying-glass">
+  Automatically discovers available wallets — including remote Wallet Gateways, browser extensions, and WalletConnect providers — and presents them in a picker UI.
+</Card>
+
+<Card title="Session Management" icon="key">
+  Handles connection, disconnection, and session restore across page loads so users stay logged in.
+</Card>
+
+<Card title="Account Access" icon="users">
+  Lists all accounts (parties) the connected user has access to, and identifies the primary account.
+</Card>
+
+<Card title="Transaction Submission" icon="paper-plane">
+  Prepares Daml commands, routes them to the wallet for signing, and submits the signed transaction to the ledger.
+</Card>
+
+</CardGroup>
+
+## How it fits into your stack
+
+The dApp SDK sits between your frontend UI and the user's wallet. Your application never holds signing keys — the wallet handles all cryptographic operations, and the SDK handles the communication.
+
+```
+Your Frontend (React / Vue / plain JS)
+        ↓
+  @canton-network/dapp-sdk
+        ↓
+  CIP-103 Provider (wallet gateway, browser extension, or WalletConnect)
+        ↓
+  Canton Validator Node (Ledger API)
+```
+
+## SDK vs Provider API
+
+The dApp SDK wraps the lower-level **Provider API**, which follows the [EIP-1193](https://eips.ethereum.org/EIPS/eip-1193) pattern adapted for Canton via [CIP-103](https://github.com/canton-foundation/cips/blob/main/cip-0103/cip-0103.md). You can use either:
+
+| Approach | When to use |
+|---|---|
+| **dApp SDK (recommended)** | Most applications — cleaner API, built-in session restore, typed events |
+| **Provider API** | When you need direct control, or are integrating with an existing EIP-1193-based framework |
+
+## Quick example
+
+```typescript
+import * as sdk from '@canton-network/dapp-sdk'
+
+// Initialise once on app mount — registers adapters and restores sessions
+await sdk.init()
+
+// Connect to a wallet (opens the wallet picker if not already connected)
+const result = await sdk.connect()
+console.log(result.isConnected) // true
+
+// List the user's accounts (Canton parties)
+const accounts = await sdk.listAccounts()
+const primary = accounts.find((a) => a.primary)
+console.log(primary?.partyId)
+
+// Submit a Daml transaction
+await sdk.prepareExecute({
+  commands: [
+    {
+      CreateCommand: {
+        templateId: '#AdminWorkflows:Canton.Internal.Ping:Ping',
+        createArguments: {
+          id: `ping-${Date.now()}`,
+          initiator: primary!.partyId,
+          responder: primary!.partyId,
+        },
+      },
+    },
+  ],
+})
+```
+
+## Installation
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install @canton-network/dapp-sdk
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add @canton-network/dapp-sdk
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add @canton-network/dapp-sdk
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+The dApp SDK is optimised for browser usage and has a smaller bundle size than the full Wallet SDK. If you need server-side operations (party management, offline signing, token transfers), use `@canton-network/wallet-sdk` instead.
+</Note>
+
+## What the dApp SDK does not do
+
+The dApp SDK is intentionally scoped to the browser-side connection layer. It does not:
+
+- Manage or store private keys
+- Connect directly to a validator node — it always routes through a wallet provider
+- Handle party onboarding or topology transactions
+- Provide server-side utilities
+
+For these needs, see the [Wallet Integration Guide](/integrations/wallet/guidance) and the Wallet SDK.
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Usage Guide" icon="code" href="/integrations/dapp-sdk/usage">
+  Learn all SDK methods — connect, sign, execute transactions, and handle events.
+</Card>
+
+<Card title="Wallet Provider Integration" icon="plug" href="/integrations/dapp-sdk/wallet-provider">
+  Build a wallet that appears in the dApp SDK discovery picker.
+</Card>
+
+<Card title="Best Practices" icon="shield-check" href="/integrations/dapp-sdk/best-practices">
+  Recommended patterns for production dApp integrations.
+</Card>
+
+<Card title="Wallet Gateway" icon="server" href="/integrations/wallet-gateway/overview">
+  Deploy a remote wallet gateway that the dApp SDK can connect to.
+</Card>
+
+</CardGroup>

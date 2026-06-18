@@ -1,0 +1,209 @@
+---
+title: "LocalNet: Run a Full Canton Network Locally for Testing"
+sidebarTitle: "LocalNet"
+description: "Use LocalNet from the cn-quickstart repository to run multiple Canton validators with Canton Coin and wallet services on your local machine."
+---
+
+LocalNet is a Docker Compose environment from the [cn-quickstart](https://github.com/digital-asset/cn-quickstart) repository. It runs a complete, multi-validator Canton Network on your local machine — including a synchronizer, Canton Coin, wallet services, and Splice APIs. Use LocalNet when your tests need to involve multiple parties on separate validators, Canton Coin transfers, or Splice service interactions that the Sandbox cannot provide.
+
+## What LocalNet Provides
+
+LocalNet starts three validators, each playing a distinct role:
+
+- **Super Validator (sv)** — Provides the Global Synchronizer, runs the Splice SV App and Scan App, and handles AMT (Amulet Transfer) operations
+- **App Provider** — Represents the user operating an application on the network
+- **App User** — Represents a user interacting with the App Provider's application
+
+In addition to the validators, LocalNet includes:
+
+- A local synchronizer (sequencer and mediator)
+- Canton Coin wallet services for each validator
+- PQS (Participant Query Store) instances
+- JSON API endpoints
+- Keycloak for authentication (optional profile)
+- Observability stack: Grafana, Prometheus, Loki (optional profile)
+
+## Prerequisites
+
+- [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2
+- `make`
+- 16 GB RAM recommended (8 GB minimum)
+- The [cn-quickstart](https://github.com/digital-asset/cn-quickstart) repository cloned locally
+
+## Setup
+
+<Steps>
+  <Step title="Clone cn-quickstart">
+    ```bash
+    git clone https://github.com/digital-asset/cn-quickstart.git
+    cd cn-quickstart
+    ```
+  </Step>
+  <Step title="Run setup">
+    ```bash
+    make setup
+    ```
+
+    `make setup` prompts you to select a deployment profile and generates the appropriate `.env.local` configuration.
+  </Step>
+  <Step title="Build the project">
+    ```bash
+    make build
+    ```
+
+    Compiles the Daml contracts, Java backend, and React frontend.
+  </Step>
+  <Step title="Start LocalNet">
+    ```bash
+    make start
+    ```
+
+    Launches the full Docker Compose stack. First startup takes several minutes as images are pulled and nodes initialize.
+  </Step>
+  <Step title="Verify the environment">
+    ```bash
+    make status
+    ```
+
+    Check that all containers are healthy. You can also open the web UIs (see below).
+  </Step>
+</Steps>
+
+## Network Topology
+
+```mermaid
+flowchart TB
+    subgraph LocalNet
+        SV[Super Validator\nPort prefix: 4xxx]
+        PROV[App Provider\nPort prefix: 3xxx]
+        USER[App User\nPort prefix: 2xxx]
+        SEQ[Sequencer]
+        MED[Mediator]
+    end
+
+    SV --> SEQ
+    PROV --> SEQ
+    USER --> SEQ
+    SEQ --> MED
+```
+
+Each validator runs a participant node, wallet services, and supporting infrastructure. The Super Validator also runs the synchronizer components and the Splice SV App.
+
+## Port Conventions
+
+Ports follow a pattern: `{validator-prefix}{port-suffix}`. Validator prefixes are `4` (SV), `3` (App Provider), and `2` (App User).
+
+| Service | Suffix | App User | App Provider | SV |
+|---|---|---|---|---|
+| Ledger API (gRPC) | `901` | `2901` | `3901` | `4901` |
+| Admin API | `902` | `2902` | `3902` | `4902` |
+| JSON API | `975` | `2975` | `3975` | `4975` |
+| Validator Admin API | `903` | `2903` | `3903` | `4903` |
+| HTTP Health Check | `900` | `2900` | `3900` | `4900` |
+
+For example, the App User's Ledger API is at `localhost:2901`, and the App Provider's JSON API is at `localhost:3975`.
+
+<Warning>
+The Admin API and PostgreSQL ports are exposed for development convenience. Never expose these ports in non-local deployments.
+</Warning>
+
+## Web UIs
+
+| Application | URL |
+|---|---|
+| App User Wallet | `http://wallet.localhost:2000` |
+| App Provider Wallet | `http://wallet.localhost:3000` |
+| Super Validator UI | `http://sv.localhost:4000` |
+| Scan UI | `http://scan.localhost:4000` |
+
+**Default wallet usernames:** `app-user`, `app-provider`, `sv`
+
+<Note>
+If `*.localhost` domains do not resolve on your machine, add entries to `/etc/hosts`:
+
+```
+127.0.0.1 wallet.localhost
+127.0.0.1 scan.localhost
+127.0.0.1 sv.localhost
+```
+</Note>
+
+## Stopping and Resetting
+
+Stop the environment:
+
+```bash
+make stop
+```
+
+Stop and remove all containers and volumes (full reset):
+
+```bash
+make clean
+```
+
+## Deployment Profiles
+
+`make setup` offers profiles that control which optional services are included:
+
+- **Minimal** — Core validators and synchronizer only
+- **Standard** — Adds PQS, JSON API, and Keycloak authentication
+- **Full** — Adds observability (Grafana, Prometheus, Loki)
+
+## Health Checks
+
+Verify that validators are healthy:
+
+```bash
+curl http://localhost:2900/health  # App User
+curl http://localhost:3900/health  # App Provider
+curl http://localhost:4900/health  # Super Validator
+```
+
+An HTTP 200 response with an empty body indicates a healthy service.
+
+## Multiple Synchronizers
+
+LocalNet supports running multiple synchronizers side by side for testing cross-synchronizer workflows. Enable the `multi-sync` profile:
+
+```bash
+docker compose --profile multi-sync up
+```
+
+This adds an `app-synchronizer` alongside the default Global Synchronizer. The `app-provider` and `app-user` participants are cross-connected to both synchronizers.
+
+## Non-Default Protocol Versions
+
+Test against unreleased Canton protocol versions by setting the environment variable:
+
+```bash
+export CANTON_PROTOCOL_VERSION=dev
+make start
+```
+
+<Warning>
+Non-stable protocol versions are under active development and subject to breaking changes. Environments using them usually cannot be upgraded and require a full reset on each change. Use only for early testing.
+</Warning>
+
+## When to Use LocalNet vs Sandbox
+
+**Use LocalNet when you need to test:**
+
+- Multi-party workflows across separate validators
+- Canton Coin transfers and traffic purchases
+- Wallet integration and external party signing
+- Splice API interactions (Scan, Validator APIs)
+- End-to-end flows involving backend, frontend, and ledger
+
+**Use the [Sandbox](/sdks/tools/sandbox) when you need:**
+
+- Fast iteration on contract logic without Docker
+- Single-participant integration testing
+- A lightweight environment for `dpm test` and Ledger API development
+
+## Related Pages
+
+- [cn-quickstart repository](https://github.com/digital-asset/cn-quickstart) — Full project source, templates, and documentation
+- [Sandbox](/sdks/tools/sandbox) — Lightweight single-node alternative for rapid development
+- [PQS](/sdks/tools/pqs) — Participant Query Store pre-configured in LocalNet
+- [QuickStart walkthrough](/appdev/quickstart) — Step-by-step guide to running the LocalNet demo

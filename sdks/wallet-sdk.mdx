@@ -1,0 +1,229 @@
+---
+title: "Wallet SDK for Canton Coin and Token Management"
+sidebarTitle: "Wallet SDK"
+description: "Use the TypeScript Wallet SDK to manage external parties, transfer Canton tokens, query UTXO holdings, and integrate dApps on Canton Network."
+---
+
+The [Wallet SDK](https://github.com/canton-network/wallet-gateway/tree/main/sdk/wallet-sdk) is a TypeScript library that enables programmatic wallet operations on Canton Network. It provides APIs for party management, token transfers, UTXO queries, transaction signing, and integration with third-party dApps. The SDK is designed for wallet providers, exchanges, and application developers who need to interact with Canton Network tokens and manage external party wallets.
+
+## Prerequisites
+
+- **Node.js v18 or later**
+- A running Canton validator node — either self-hosted or via a node-as-a-service provider. [LocalNet](/sdks/tools/localnet) is convenient for development and testing, but DevNet, TestNet, or MainNet validators work as well.
+
+## Installation
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install @canton-network/wallet-sdk
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add @canton-network/wallet-sdk
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add @canton-network/wallet-sdk
+    ```
+  </Tab>
+</Tabs>
+
+Where only partial functionality is needed (for example, transaction visualization or hash verification), the underlying core packages can be used independently.
+
+## Configuration
+
+The SDK requires configuration for authentication, ledger access, and token standard connectivity. For local development against a LocalNet instance, you can use the built-in defaults:
+
+```typescript
+import { WalletSDKImpl } from '@canton-network/wallet-sdk'
+
+const sdk = new WalletSDKImpl().configure({
+  logger: console,
+  // LocalNet defaults are applied automatically
+})
+```
+
+When moving to a production or non-LocalNet environment, provide custom factory functions pointing to your specific endpoints. See the [Authentication](#authentication) section below.
+
+## Key Pair and Party Creation
+
+Before performing any operations, you need to create a key pair and allocate an external party on your validator:
+
+```typescript
+import { WalletSDKImpl, Ed25519KeyPair } from '@canton-network/wallet-sdk'
+
+const sdk = new WalletSDKImpl().configure({ logger: console })
+
+// Generate an Ed25519 key pair
+const keyPair = await sdk.crypto.generateKeyPair()
+
+// Allocate an external party on the validator
+const party = await sdk.parties.allocate({
+  publicKey: keyPair.publicKey,
+  hint: 'alice',
+})
+
+console.log('Allocated party:', party.partyId)
+```
+
+The SDK generates Ed25519 key pairs by default. BIP-0039 mnemonic-based key generation is also supported for deterministic key recovery. For details on topology transactions and multi-hosting, see the [Wallet Integration Guide](/integrations/wallet/guidance).
+
+## Token Operations
+
+The SDK exposes token standard operations through `sdk.tokenStandard`. These follow [CIP-0056](https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0056/cip-0056.md), the Canton Network token standard.
+
+### Querying Holdings (UTXOs)
+
+Canton uses a UTXO model where active contracts represent unspent holdings. List all holdings for a party:
+
+```typescript
+const holdings = await sdk.tokenStandard.listHoldings({
+  owner: party.partyId,
+})
+
+for (const holding of holdings) {
+  console.log(`Amount: ${holding.amount}, Instrument: ${holding.instrumentId}`)
+}
+```
+
+### Monitoring Transactions
+
+To stream transaction events as they occur on the ledger, use `listHoldingTransactions`. It accepts a start offset and a step size, and returns a `nextOffset` for pagination so you never receive the same transaction twice:
+
+```typescript
+let offset = 0
+while (true) {
+  const { transactions, nextOffset } = await sdk.tokenStandard.listHoldingTransactions({
+    owner: party.partyId,
+    startOffset: offset,
+    stepSize: 100,
+  })
+  for (const tx of transactions) {
+    console.log(tx.type, tx.amount) // TransferIn | TransferOut | MergeSplit | Mint
+  }
+  offset = nextOffset
+}
+```
+
+Each returned transaction contains events typed as `TransferIn`, `TransferOut`, `MergeSplit`, or `Mint`, with full details about holding changes and memo tags.
+
+### Creating and Submitting a Transfer
+
+Token transfers follow a prepare-sign-submit flow. The SDK handles command construction, but transaction preparation happens on your validator node:
+
+```typescript
+// Prepare the transfer
+const prepared = await sdk.tokenStandard.prepareTransfer({
+  sender: party.partyId,
+  receiver: receiverPartyId,
+  amount: '100.0',
+  instrumentId: { id: 'Canton-Coin', issuer: issuerPartyId },
+})
+
+// Sign with the sender's private key
+const signed = await sdk.crypto.sign(prepared.transactionHash, keyPair.privateKey)
+
+// Submit the signed transaction
+await sdk.tokenStandard.executeTransfer({
+  preparedTransaction: prepared,
+  signature: signed,
+})
+```
+
+Transaction finality typically takes 3–10 seconds. Signed transactions are idempotent, so you can safely retry if the result does not appear on your ledger.
+
+### Transfer Modes
+
+By default, all token transfers follow a two-step process: the sender initiates the transfer, and the receiver must accept or reject it. This matches traditional finance settlement patterns.
+
+To enable one-step transfers, the receiving party can set up a **transfer pre-approval**, which auto-accepts all incoming transfers:
+
+```typescript
+// Receiver sets up a pre-approval
+await sdk.tokenStandard.createTransferPreApproval({
+  receiver: receiverParty.partyId,
+  instrumentId: { id: 'Canton-Coin', issuer: issuerPartyId },
+})
+```
+
+If no pre-approval exists, the receiver must fetch and act on pending transfer instructions:
+
+```typescript
+// Receiver lists pending instructions
+const pending = await sdk.tokenStandard.listPendingTransferInstructions({
+  receiver: receiverParty.partyId,
+})
+
+// Accept each instruction
+for (const instruction of pending) {
+  await sdk.tokenStandard.acceptTransferInstruction({
+    instructionId: instruction.contractId,
+    receiver: receiverParty.partyId,
+  })
+}
+```
+
+## Authentication
+
+For local development, the SDK uses a self-signed HMAC token with default credentials. When deploying to a production environment, configure an OAuth-based auth controller:
+
+```typescript
+import {
+  WalletSDKImpl,
+  ClientCredentialOAuthController,
+} from '@canton-network/wallet-sdk'
+
+const myOAuthController = (logger?) => {
+  const controller = new ClientCredentialOAuthController(
+    'http://your-oauth-server/.well-known/openid-configuration',
+    logger
+  )
+  controller.userId = 'your-client-id'
+  controller.userSecret = 'your-client-secret'
+  controller.audience = `https://daml.com/jwt/aud/participant/${participantId}`
+  controller.scope = 'openid daml_ledger_api offline_access'
+  return controller
+}
+
+const sdk = new WalletSDKImpl().configure({
+  logger: console,
+  authFactory: myOAuthController,
+  ledgerFactory: myLedgerFactory,
+  tokenStandardFactory: myTokenStandardFactory,
+})
+```
+
+You can also implement a custom `AuthController` interface:
+
+```typescript
+export interface AuthController {
+  getUserToken(): Promise<AuthContext>
+  getAdminToken(): Promise<AuthContext>
+  userId: string | undefined
+}
+```
+
+<Tip>
+Community-contributed OIDC configurations for Okta and Keycloak are available in the [OIDC providers guide](/global-synchronizer/operations/security).
+</Tip>
+
+## dApp Integration
+
+Third-party dApps can submit transactions to your wallet for signing through a standardized API. The SDK supports:
+
+- Receiving prepared transactions from dApps
+- Visualizing them for user approval (decoding into human-readable JSON)
+- Signing and submitting them on the user's behalf
+
+The dApp API follows an [OpenRPC specification](https://github.com/canton-network/wallet-gateway/blob/main/api-specs/openrpc-dapp-api.json). A dApp calls `prepareExecute` or `prepareExecuteAndWait`, and the wallet provider handles the signing flow. For the full dApp standard, see [CIP-0103](https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0103/cip-0103.md).
+
+## Further Resources
+
+- [Wallet Gateway GitHub repository](https://github.com/canton-network/wallet-gateway) — Wallet SDK source, API specs, and example scripts
+- [Token standard documentation](/integrations/overview) — Full token standard reference
+- [CIP-0056](https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0056/cip-0056.md) — Canton Network token standard specification
+- [External party signing tutorial](/appdev/daml/choices-and-authorization) — Step-by-step external signing walkthrough
+- [CN Quickstart](https://github.com/digital-asset/cn-quickstart) — Reference application for Canton Network development

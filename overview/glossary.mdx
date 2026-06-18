@@ -1,0 +1,536 @@
+---
+title: "Canton Network Glossary"
+sidebarTitle: "Glossary"
+description: "Authoritative reference for Canton Network terminology: parties, validators, synchronizers, contracts, and the full vocabulary of the protocol."
+---
+
+This glossary defines the authoritative terminology for Canton Network. Terms are organized alphabetically. Where Canton uses a term differently from the broader blockchain industry, that distinction is noted explicitly.
+
+## A
+
+### Active Contract Set (ACS)
+
+The set of contracts currently active (not archived) on a participant node for its hosted parties. The ACS represents the current ledger state from that participant's perspective. Different participants hold different subsets of the global ACS depending on which parties they host.
+
+**Related:** Contract, Archive, Participant Node
+
+---
+
+### Admin API
+
+The administrative API exposed by Canton nodes for operational tasks including party management, package uploads, and node configuration. Separate from the Ledger API used by applications.
+
+**Related:** Ledger API, Participant Node
+
+---
+
+### Archive
+
+The action of consuming and removing a contract from the active ledger. Archived contracts can no longer be acted upon. In Daml, exercising a consuming choice archives the contract. Archived contracts remain in the transaction history but are no longer in the ACS.
+
+**Related:** Contract, Choice, Active Contract Set
+
+---
+
+## C
+
+### Canton
+
+The blockchain protocol and software implementing privacy-preserving distributed ledger technology. Canton is the underlying technology; Canton Network is the public network running it.
+
+**Related:** Canton Network, Synchronizer, Participant Node
+
+---
+
+### Canton Coin (CC)
+
+The native utility token of the Global Synchronizer, used for transaction fees (traffic) and validator rewards. Implemented through Splice; referred to as "Amulet" at the Daml contract level.
+
+**Related:** Traffic, Global Synchronizer, Splice
+
+---
+
+### Canton Console
+
+An interactive command-line interface for administering Canton nodes. Provides Scala-based scripting for operational tasks including party management, package deployment, and debugging.
+
+**Related:** Admin API, Participant Node
+
+---
+
+### Canton Foundation (CF)
+
+The independent, non-profit body under the Linux Foundation that governs the Global Synchronizer. Sets network policies, coordinates upgrades, and oversees Super Validator participation.
+
+**Related:** Global Synchronizer, Super Validator
+
+---
+
+### Canton Network
+
+The public blockchain network running on the Canton protocol, coordinated by the Global Synchronizer and operated by Super Validators.
+
+**Related:** Canton, Global Synchronizer, Super Validator
+
+---
+
+### Choice
+
+An action that can be exercised on a Daml contract. Choices are controlled by specific parties and come in two forms:
+
+- **Consuming** — archives the contract when exercised
+- **Non-consuming** — leaves the contract active
+
+**Related:** Contract, Template, Controller
+
+---
+
+### Confirming Participant Node (CPN)
+
+A participant node with permission to confirm transactions on behalf of a party it hosts. Part of the transaction confirmation protocol.
+
+**Related:** Participant Node, Transaction
+
+---
+
+### Contract
+
+An instance of a Daml template on the ledger. Contracts are immutable — changes create new contracts and archive old ones. Each contract has a unique contract ID.
+
+**Related:** Template, Archive, Contract ID
+
+---
+
+### Contract ID
+
+A unique identifier for a specific contract instance on the ledger. Used to reference contracts in choices and transactions.
+
+**Related:** Contract, Contract Key
+
+---
+
+### Contract Key
+
+A unique identifier for looking up contracts without knowing their contract ID. Every key has a maintainer. Note: contract keys are planned for Canton 3.5.
+
+<Note>
+  Key structures can reveal information about contract existence to parties who query for them. Design keys carefully.
+</Note>
+
+**Related:** Contract, Contract ID
+
+---
+
+### Controller
+
+A party authorized to exercise a specific choice on a contract. Declared in the template definition using the `controller` keyword. Controllers see the choices they can exercise and the consequences.
+
+**Related:** Choice, Signatory, Observer
+
+---
+
+## D
+
+### Daml
+
+The smart contract language used on Canton. A functional programming language designed for multi-party workflows with built-in authorization and privacy semantics. Compiles to Daml-LF.
+
+**Related:** Template, Choice, Daml-LF
+
+---
+
+### Daml-LF
+
+Daml Ledger Format — the compiled bytecode format for Daml contracts. The intermediate representation that runs on Canton participant nodes.
+
+**Related:** Daml, DAR
+
+---
+
+### DAR (Daml Archive)
+
+A compiled package of Daml code — templates, data types, and other definitions — ready for deployment to a participant node. Created by `daml build`.
+
+**Related:** Daml, Daml-LF, Package
+
+---
+
+### DevNet
+
+The integration testing environment for Canton Network. Requires VPN access and Super Validator sponsorship. Uses test Canton Coin from a faucet; no real economic value.
+
+**Related:** TestNet, MainNet, LocalNet
+
+---
+
+### Divulgence
+
+The automatic disclosure of contract information to parties who were not original stakeholders but become involved through transaction composition. Occurs when contracts are fetched inside a transaction. Can inadvertently reveal information — design transactions with divulgence in mind.
+
+**Related:** Privacy, Observer, Sub-transaction Privacy
+
+---
+
+### DSO (Decentralized Synchronizer Operator)
+
+The collective of Super Validators actively operating nodes in a decentralized synchronizer. The DSO makes governance decisions and operates the Global Synchronizer infrastructure.
+
+**Related:** Super Validator, Global Synchronizer
+
+---
+
+### DSO Party
+
+A special party construct used to collect signatures for joint actions and maintain synchronization infrastructure for the DSO. No single Super Validator controls the DSO party unilaterally.
+
+**Related:** DSO, Party
+
+---
+
+## E
+
+### External Party
+
+A party that holds its own signing keys outside the participant node, requiring explicit signatures for each transaction. Analogous to an externally owned account (EOA) on Ethereum. Provides maximum control but requires an external signing workflow.
+
+**Related:** Local Party, Party
+
+---
+
+## G
+
+### Global Synchronizer
+
+The public, decentralized synchronizer that serves as the backbone of Canton Network. Operated by Super Validators and governed by the Canton Foundation.
+
+**Related:** Synchronizer, Super Validator, Canton Foundation
+
+---
+
+### gRPC
+
+The primary protocol for the Ledger API, using Protocol Buffers for serialization. Higher performance than the JSON Ledger API.
+
+**Related:** Ledger API, JSON Ledger API
+
+---
+
+## H
+
+### Hosting
+
+The relationship between a participant node and the parties it hosts. A hosting participant stores contract data for and acts on behalf of its hosted parties.
+
+**Related:** Participant Node, Party
+
+---
+
+## I
+
+### Interface
+
+A Daml construct that defines a set of choices that multiple templates can implement. Enables polymorphic contract handling — your application can work with any contract that implements a given interface.
+
+**Related:** Template, Choice
+
+---
+
+## J
+
+### JSON Ledger API
+
+The HTTP/JSON variant of the Ledger API. Simpler to use than gRPC but with some performance overhead. Often used for browser-based applications.
+
+**Related:** Ledger API, gRPC
+
+---
+
+### JWT (JSON Web Token)
+
+The authentication mechanism used by Canton APIs. Tokens encode party identity and permissions for API access.
+
+**Related:** Ledger API, Admin API
+
+---
+
+## L
+
+### Ledger API
+
+The primary API exposed by participant nodes for submitting commands and reading ledger data. Available in both gRPC and JSON formats. Used by applications to interact with the ledger.
+
+**Related:** gRPC, JSON Ledger API, Admin API
+
+---
+
+### Local Party
+
+A party whose signing keys are held by the hosting participant node, allowing the node to sign transactions on the party's behalf. Simpler than external parties but means the validator has full signing authority.
+
+**Related:** External Party, Party, Participant Node
+
+---
+
+### LocalNet
+
+A fully local Canton development environment running all Canton components on your machine. No external network required; uses simulated Canton Coin.
+
+**Related:** DevNet, TestNet, MainNet
+
+---
+
+## M
+
+### MainNet
+
+The production environment for Canton Network. Uses real Canton Coin with real economic value. Requires full onboarding including Super Validator sponsorship.
+
+**Related:** DevNet, TestNet, LocalNet
+
+---
+
+### Mediator
+
+A synchronizer component that facilitates the transaction confirmation protocol. Collects confirmation verdicts from participants and declares transaction outcomes (committed or rejected). Does not see transaction content.
+
+**Related:** Synchronizer, Sequencer, Transaction
+
+---
+
+## N
+
+### Namespace
+
+The cryptographic scope defined by a key fingerprint. Parties and other topology entities exist within namespaces, which control who can modify topology for entities in that namespace.
+
+**Related:** Party, Topology Transaction
+
+---
+
+## O
+
+### Observer
+
+A party that can see a contract but cannot exercise choices on it unless also explicitly declared as a controller. Declared with the `observer` keyword in a template.
+
+**Related:** Signatory, Controller, Privacy
+
+---
+
+### Offset
+
+A position in the ledger's transaction stream. Used for pagination and resumption when reading from the Ledger API. Always track your last-processed offset to resume correctly after a restart.
+
+**Related:** Ledger API, Transaction
+
+---
+
+## P
+
+### Package
+
+A collection of compiled Daml modules — templates, data types, interfaces — deployed to participant nodes. Packaged as DAR files.
+
+**Related:** DAR, Template, Vetting
+
+---
+
+### Participant Node
+
+A node that hosts parties, stores their contract data, validates transactions, and participates in the Canton protocol. Also referred to as "validator node" in the Canton Network context.
+
+**Related:** Validator Node, Party, Hosting
+
+---
+
+### Party
+
+An on-ledger identity in Canton, analogous to a blockchain address but with explicit authorization semantics. Formatted as `name::fingerprint` where the fingerprint is derived from the party's public key.
+
+**Related:** Local Party, External Party, Signatory
+
+---
+
+### PQS (Participant Query Store)
+
+An optional component providing SQL-based querying of ledger data. Maintains a PostgreSQL database synchronized with ledger state, useful for performance-intensive query workloads.
+
+**Related:** Ledger API, Active Contract Set
+
+---
+
+### Pruning
+
+The process of removing old data from a participant's storage to manage database growth. Pruned data is no longer queryable but the ledger remains valid and consistent.
+
+**Related:** Participant Node, Active Contract Set
+
+---
+
+## S
+
+### Sequencer
+
+A synchronizer component that orders messages from participants and distributes them to recipients. Provides total ordering for all transactions without seeing decrypted message content.
+
+**Related:** Synchronizer, Mediator
+
+---
+
+### Signatory
+
+A party that must authorize contract creation and is bound by the contract's obligations. Signatories always see the contract and all actions taken on it. Defined with the `signatory` keyword.
+
+**Related:** Observer, Controller, Template
+
+---
+
+### Splice
+
+The open-source project (under Hyperledger Labs) providing infrastructure for operating, funding, and governing decentralized Canton synchronizers. Implements Canton Coin, the Splice wallet, the Scan explorer, and the governance application.
+
+**Related:** Canton Coin, Global Synchronizer, DSO
+
+---
+
+### Stakeholder
+
+A party with a stake in a contract — either as a signatory or as an observer. Stakeholders receive transaction views for contracts they have a stake in. Formally: stakeholders = signatories ∪ observers.
+
+**Related:** Signatory, Observer, View
+
+---
+
+### Sub-transaction Privacy
+
+Canton's core privacy feature: transactions are decomposed into views where each party sees only the portions they are entitled to. Participants see neither content nor metadata for parts of a transaction they are not entitled to.
+
+**Related:** View, Privacy, Transaction
+
+---
+
+### Super Validator (SV)
+
+An institution operating nodes in the Global Synchronizer's decentralized infrastructure. Super Validators run sequencer and mediator nodes, participate in governance votes, and sponsor new validators joining the network.
+
+**Related:** Global Synchronizer, DSO, Validator Node
+
+---
+
+### Synchronizer
+
+The coordination layer that orders transactions and facilitates consensus between participant nodes. Consists of one or more sequencers and mediators. Does not store transaction content and cannot read encrypted transaction data.
+
+**Related:** Sequencer, Mediator, Global Synchronizer
+
+---
+
+## T
+
+### Template
+
+A Daml definition specifying contract data fields, signatories, observers, and choices. Contracts are instances of templates. Analogous to a class in object-oriented programming.
+
+**Related:** Contract, Choice, Daml
+
+---
+
+### TestNet
+
+The staging environment for Canton Network. Used for final validation before MainNet deployment. Uses test Canton Coin from a faucet; no real economic value.
+
+**Related:** DevNet, MainNet, LocalNet
+
+---
+
+### Topology Transaction
+
+A transaction that modifies network topology — party hosting relationships, key authorizations, synchronizer connections, and similar administrative operations. Managed through the Admin API and Canton Console.
+
+**Related:** Namespace, Party, Admin API
+
+---
+
+### Traffic
+
+Canton Network's term for transaction fees. Traffic credits are purchased by converting Canton Coin and are consumed when transactions are submitted to the Global Synchronizer. The cost depends on transaction size and complexity.
+
+**Related:** Canton Coin, Transaction
+
+---
+
+### Transaction
+
+A ledger update consisting of one or more actions — creates, archives, choice exercises. Transactions are atomic: all actions succeed together or all fail together.
+
+**Related:** View, Sub-transaction Privacy, Atomicity
+
+---
+
+### Transaction ID
+
+A unique identifier for a committed transaction on the ledger. Used for tracking, auditing, and correlation.
+
+**Related:** Transaction, Contract ID
+
+---
+
+## U
+
+### Update
+
+A Daml monad representing ledger operations — create, exercise, fetch. The core building block of Daml transaction logic, composable with standard functional combinators.
+
+**Related:** Daml, Transaction
+
+---
+
+### User
+
+An identity in the authentication layer (JWT) that maps to one or more parties. Users authenticate to the Ledger API and act on behalf of their associated parties.
+
+**Related:** Party, JWT, Ledger API
+
+---
+
+## V
+
+### Validator Node
+
+A node that hosts parties, stores their contract data, validates transactions, and participates in the Canton protocol. Used interchangeably with "participant node" in the Canton Network context.
+
+**Related:** Participant Node, Super Validator
+
+---
+
+### Vetting
+
+The process by which a participant node approves a Daml package for use. Packages must be vetted before contracts from that package can be created on that node. Provides security control over which code runs on each validator.
+
+**Related:** Package, DAR, Participant Node
+
+---
+
+### View
+
+The portion of a transaction visible to a specific party or set of parties. Sub-transaction privacy is implemented through views — each participant receives only the views they are entitled to, with no metadata about views they are excluded from.
+
+**Related:** Sub-transaction Privacy, Transaction, Stakeholder
+
+---
+
+## W
+
+### Wallet
+
+A user-facing application for managing Canton Coin and interacting with Canton Network. The Splice project provides reference wallet implementations for both end users and developers.
+
+**Related:** Canton Coin, Splice
+
+---
+
+### Wallet SDK
+
+An SDK for integrating wallet functionality into applications. Provides APIs for balance queries, transfers, and user management.
+
+**Related:** Wallet, Splice, Ledger API

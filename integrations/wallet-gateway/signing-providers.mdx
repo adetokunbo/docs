@@ -1,0 +1,209 @@
+---
+title: "Wallet Gateway Signing Providers"
+sidebarTitle: "Signing Providers"
+description: "Configure Fireblocks, Dfns, Blockdaemon, participant-based, or internal signing for the Canton Wallet Gateway to match your security requirements."
+---
+
+The Wallet Gateway delegates cryptographic key management and transaction signing to a **signing provider**. Each provider has different security characteristics, setup requirements, and suitability for different environments. You select a signing provider when creating each party — so you can mix providers within the same Gateway instance if needed.
+
+## Available providers
+
+<CardGroup cols={2}>
+
+<Card title="Wallet Gateway (Internal)" icon="database">
+  Keys stored in the Gateway's signing store database. Development and testing only.
+</Card>
+
+<Card title="Participant-Based" icon="server">
+  The Canton validator node manages keys. Good for enterprise deployments with dedicated infrastructure.
+</Card>
+
+<Card title="Fireblocks" icon="shield">
+  HSM-backed enterprise custody. Recommended for high-security production environments.
+</Card>
+
+<Card title="Dfns" icon="lock">
+  MPC-based custody with policy controls. Supports multi-party approval workflows.
+</Card>
+
+</CardGroup>
+
+---
+
+## Wallet Gateway (internal signing)
+
+The internal provider stores private keys directly in the signing store database. No additional setup is required beyond configuring a `signingStore` in your Gateway configuration.
+
+**When to use:**
+- Local development
+- Testing environments
+- Proof-of-concept applications
+
+**How to enable:** Configure a `signingStore` in your `config.json`. The provider is then available automatically when creating a party.
+
+```json
+{
+  "signingStore": {
+    "connection": {
+      "type": "sqlite",
+      "database": "signingStore.sqlite"
+    }
+  }
+}
+```
+
+<Warning>
+Private keys are stored in the database. If the database is compromised, all keys managed by this provider are at risk. Do not use the internal provider in production environments with real assets.
+</Warning>
+
+---
+
+## Participant-based signing
+
+The participant provider uses the Canton validator node's built-in keystore. The participant handles all cryptographic operations — no additional configuration is needed in the Gateway.
+
+**When to use:**
+- Enterprise deployments where the validator node manages keys
+- Production environments with dedicated, secure participant nodes
+- Scenarios where key management is handled at the infrastructure level
+
+**How to enable:** Select the participant signing option when creating a party. No environment variables or configuration changes are required.
+
+**How it works:** When a transaction is submitted, the Gateway forwards the command to the participant node, which signs it using the party's key stored in the node's keystore.
+
+---
+
+## Fireblocks
+
+Fireblocks provides enterprise-grade key management backed by HSM hardware. It is recommended for compliance-sensitive and high-security production deployments.
+
+**When to use:**
+- Enterprise deployments requiring HSM-backed key storage
+- Compliance-sensitive financial applications
+- High-security production environments
+
+**Setup:**
+
+<Steps>
+  <Step title="Complete Fireblocks setup">
+    Follow steps 1–3 of the [Fireblocks signing documentation](https://github.com/canton-network/wallet-gateway/tree/main/core/signing-fireblocks) to create an API user and configure access.
+  </Step>
+  <Step title="Set the API key environment variable">
+    ```bash
+    export FIREBLOCKS_API_KEY="your-fireblocks-api-key"
+    ```
+    Use the value from the `API User (ID)` column in the Fireblocks API users table.
+  </Step>
+  <Step title="Place required key files">
+    The provider reads additional configuration from key files in the locations specified by the Fireblocks documentation. No changes to `config.json` are needed.
+  </Step>
+</Steps>
+
+---
+
+## Blockdaemon
+
+Blockdaemon provides signing as part of its managed infrastructure offering.
+
+**When to use:**
+- Managed infrastructure deployments
+- Cloud-native applications
+- Environments already using Blockdaemon services
+
+**Setup:**
+
+```bash
+export BLOCKDAEMON_API_URL="https://your-blockdaemon-api-url"
+export BLOCKDAEMON_API_KEY="your-blockdaemon-api-key"
+```
+
+No changes to `config.json` are required. Blockdaemon becomes available as a signing option when both environment variables are set.
+
+---
+
+## Dfns
+
+Dfns is an MPC-based custody platform with programmable key management and policy controls. It supports multi-party approval workflows and integrates directly with Canton validators.
+
+**When to use:**
+- Enterprise deployments requiring MPC-based key management
+- Programmable custody with policy controls
+- Multi-party approval workflows
+- High-security production environments
+
+**Setup:**
+
+<Steps>
+  <Step title="Create a service account">
+    In the Dfns dashboard, create a service account with appropriate permissions and download its credentials.
+  </Step>
+  <Step title="Set environment variables">
+    ```bash
+    export DFNS_ORG_ID="your-org-id"
+    export DFNS_BASE_URL="https://api.dfns.io"
+    export DFNS_CRED_ID="your-service-account-credential-id"
+    export DFNS_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n..."
+    export DFNS_AUTH_TOKEN="your-service-account-auth-token"
+    ```
+  </Step>
+</Steps>
+
+**How it works:** Dfns creates and activates Canton wallets directly through its validator integration. When the Gateway requests a wallet, Dfns provisions a Canton-formatted key, registers the party on the network, and returns it ready for use. When signing a prepared transaction, Dfns broadcasts it to Canton and returns the resulting update ID. Only `Canton` and `CantonTestnet` networks are currently supported.
+
+---
+
+## Choosing a provider
+
+| Environment | Recommended providers |
+|---|---|
+| Local development | Wallet Gateway (internal) or Participant-based |
+| Staging / pre-production | Participant-based |
+| Production — enterprise | Fireblocks, Dfns, or Participant-based |
+| Production — managed cloud | Blockdaemon, Dfns, or Participant-based |
+
+---
+
+## Key management summary
+
+| Provider | Where keys are stored | HSM-backed |
+|---|---|---|
+| Wallet Gateway (internal) | Signing store database | No |
+| Participant-based | Validator node keystore | Depends on node setup |
+| Fireblocks | Fireblocks secure infrastructure | Yes |
+| Blockdaemon | Blockdaemon infrastructure | Yes |
+| Dfns | Dfns MPC infrastructure | Yes |
+
+---
+
+## Migrating between providers
+
+Signing keys cannot be transferred directly between providers. To migrate a party to a different signing provider:
+
+<Steps>
+  <Step title="Create a new party">
+    Create a new party using the target signing provider.
+  </Step>
+  <Step title="Transfer assets">
+    Transfer all Canton Coin holdings and any relevant contracts from the old party to the new one.
+  </Step>
+  <Step title="Update your dApp">
+    Update your application to use the new party ID. Update any transfer pre-approvals or other contracts that reference the old party.
+  </Step>
+  <Step title="Decommission the old party">
+    Once migration is verified, stop using the old party.
+  </Step>
+</Steps>
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Gateway Configuration" icon="sliders" href="/integrations/wallet-gateway/configuration">
+  Configure your signingStore and other Gateway settings.
+</Card>
+
+<Card title="Gateway Usage" icon="play" href="/integrations/wallet-gateway/usage">
+  Understand the complete lifecycle of wallet creation and transaction approval.
+</Card>
+
+</CardGroup>

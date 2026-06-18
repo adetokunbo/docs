@@ -1,0 +1,265 @@
+---
+title: "Backend Development for Canton Applications"
+sidebarTitle: "Backend Dev"
+description: "Build a backend service that connects to the Canton Ledger API and PQS, with Java and TypeScript code examples."
+---
+
+The backend is the layer between your frontend and the Canton ledger. It submits commands to create or modify contracts, reads transaction events, and queries PQS for contract state. This page uses [cn-quickstart](https://github.com/digital-asset/cn-quickstart) as a running example — a full-stack reference application implementing a software licensing workflow on Canton Network. The patterns shown here apply to any Canton backend, but code samples are drawn directly from the [cn-quickstart backend](https://github.com/digital-asset/cn-quickstart/tree/main/quickstart/backend) so you can see them in a working context.
+
+## Backend Language
+
+cn-quickstart uses a Java backend built on Spring Boot. Java has first-class code generation support via `dpm codegen-java`.
+
+TypeScript is also supported through `dpm codegen-js`. A TypeScript backend uses the same Ledger API via gRPC-js or the JSON API, and can be a good choice if your team prefers a single language across frontend and backend.
+
+## Connecting to the Ledger API
+
+The Ledger API is exposed by the validator's participant node. Your backend connects to it as an authenticated client, acting on behalf of one or more parties.
+
+In cn-quickstart, `LedgerApi.java` manages this connection. The constructor builds a gRPC channel with an authentication interceptor that attaches a bearer token to every call:
+
+```java
+ManagedChannelBuilder<?> builder = ManagedChannelBuilder
+        .forAddress(ledgerConfig.getHost(), ledgerConfig.getPort())
+        .usePlaintext();
+builder.intercept(new Interceptor(tokenProvider));
+ManagedChannel channel = builder.build();
+
+submission = CommandSubmissionServiceGrpc.newFutureStub(channel);
+commands = CommandServiceGrpc.newFutureStub(channel);
+```
+
+The `Interceptor` class attaches the bearer token to gRPC metadata on every call:
+
+```java
+@Override
+public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+        MethodDescriptor<ReqT, RespT> method, CallOptions callOptions, Channel next) {
+    ClientCall<ReqT, RespT> clientCall = next.newCall(method, callOptions);
+    return new ForwardingClientCall.SimpleForwardingClientCall<>(clientCall) {
+        @Override
+        public void start(Listener<RespT> responseListener, Metadata headers) {
+            headers.put(AUTHORIZATION_HEADER, "Bearer " + tokenProvider.getToken());
+            super.start(responseListener, headers);
+        }
+    };
+}
+```
+
+On LocalNet, the token comes from Keycloak. In production, it comes from your OAuth2 provider.
+
+## Command Submission
+
+Commands are how you write to the ledger. There are two primary operations: creating a contract and exercising a choice.
+
+### Creating a Contract
+
+To create a contract, build a `Create` command with the template identifier and payload, then submit it:
+
+```java
+public <T extends Template> CompletableFuture<Void> create(T entity, String commandId) {
+    CommandsOuterClass.Command.Builder command = CommandsOuterClass.Command.newBuilder();
+    ValueOuterClass.Value payload = dto2Proto.template(entity.templateId()).convert(entity);
+    command.getCreateBuilder()
+        .setTemplateId(toIdentifier(entity.templateId()))
+        .setCreateArguments(payload.getRecord());
+    return submitCommands(List.of(command.build()), commandId)
+        .thenApply(submitResponse -> null);
+}
+```
+
+The `commandId` is a UUID that the Ledger API uses for deduplication — always generate a fresh one per submission attempt.
+
+### Exercising a Choice
+
+Exercising a choice requires the contract ID and the choice arguments. The `exerciseAndGetResult()` method builds an `Exercise` command and waits for the transaction result:
+
+```java
+CommandsOuterClass.Command.Builder cmdBuilder = CommandsOuterClass.Command.newBuilder();
+ValueOuterClass.Value payload =
+    dto2Proto.choiceArgument(choice.templateId(), choice.choiceName()).convert(choice);
+
+cmdBuilder.getExerciseBuilder()
+    .setTemplateId(toIdentifier(choice.templateId()))
+    .setContractId(contractId.getContractId)
+    .setChoice(choice.choiceName())
+    .setChoiceArgument(payload);
+```
+
+Here is how `LicenseApiImpl.java` ties these pieces together to expire a license:
+
+```java
+@Override
+public CompletableFuture<ResponseEntity<String>> expireLicense(
+        String contractId, String commandId, LicenseExpireRequest request) {
+    return auth.asAuthenticatedParty(party -> {
+        return damlRepository.findLicenseById(contractId).thenCompose(optContract -> {
+            var license = ensurePresent(optContract,
+                "License not found for contract %s", contractId);
+            License_Expire choice = new License_Expire(
+                new Party(auth.getAppProviderPartyId()),
+                toTokenStandardMetadata(request.getMeta().getData()));
+            return ledger.exerciseAndGetResult(license.contractId, choice, commandId)
+                .thenApply(result -> ResponseEntity.ok("License expired successfully"));
+        });
+    });
+}
+```
+
+The pattern is: look up the contract from PQS, build the choice object from generated code, and submit through the Ledger API.
+
+<Note>
+Contract IDs are opaque strings — never parse or construct them manually. Obtain them by querying PQS or reading from the transaction stream, then pass them in URL paths or request bodies.
+</Note>
+
+## Querying PQS
+
+For read operations, cn-quickstart queries PQS rather than the Ledger API. PQS maintains a PostgreSQL database that mirrors ledger state visible to the validator's hosted parties.
+
+### The PQS Adapter
+
+`Pqs.java` wraps Spring's `JdbcTemplate` and uses PQS's `active()` table-valued function to query active contracts:
+
+```java
+public <T extends Template> CompletableFuture<List<Contract<T>>> active(Class<T> clazz) {
+    Identifier identifier = Utils.getTemplateIdByClass(clazz);
+    String sql = "select contract_id, payload from active(?)";
+    return runAndTraceAsync(ctx, () ->
+        jdbcTemplate.query(sql, new PqsContractRowMapper<>(identifier),
+            identifier.qualifiedName())
+    );
+}
+```
+
+The `active()` function takes a qualified template name and returns all active contracts of that type. Each row contains a `contract_id` and a JSON `payload`.
+
+For filtered queries, `activeWhere()` appends a `WHERE` clause:
+
+```java
+public <T extends Template> CompletableFuture<List<Contract<T>>> activeWhere(
+        Class<T> clazz, String whereClause, Object... params) {
+    Identifier identifier = Utils.getTemplateIdByClass(clazz);
+    String sql = "select contract_id, payload from active(?) where " + whereClause;
+    return runAndTraceAsync(ctx, () ->
+        jdbcTemplate.query(sql, new PqsContractRowMapper<>(identifier),
+            combineParams(identifier.qualifiedName(), params))
+    );
+}
+```
+
+### Domain-Specific Queries
+
+`DamlRepository.java` builds higher-level queries. For example, `findActiveLicenses()` joins licenses with their renewal requests and allocation contracts in a single SQL query:
+
+```sql
+SELECT license.contract_id    AS license_contract_id,
+       license.payload        AS license_payload,
+       renewal.contract_id    AS renewal_contract_id,
+       renewal.payload        AS renewal_payload,
+       allocation.contract_id AS allocation_contract_id
+FROM active(?) license
+LEFT JOIN active(?) renewal ON
+    license.payload->>'licenseNum' = renewal.payload->>'licenseNum'
+    AND license.payload->>'user' = renewal.payload->>'user'
+LEFT JOIN active(?) allocation ON
+    renewal.payload->>'requestId' =
+        allocation.payload->'allocation'->'settlement'->'settlementRef'->>'id'
+WHERE license.payload->>'user' = ? OR license.payload->>'provider' = ?
+ORDER BY license.contract_id
+```
+
+PQS stores contract payloads as JSONB, so you use PostgreSQL's `->` and `->>` operators to filter and join on contract fields.
+
+## Reading Transactions
+
+The Ledger API also exposes a transaction stream that your backend can subscribe to. Each transaction includes the created and archived contracts visible to your party. This is useful when you need real-time event processing rather than polling PQS.
+
+```java
+UpdateServiceGrpc.UpdateServiceStub updateServiceStub = UpdateServiceGrpc.newStub(channel);
+updateServiceStub.getUpdates(getUpdatesRequest.toProto(), new StreamObserver<>() {
+    public void onNext(UpdateServiceOuterClass.GetUpdatesResponse r) {
+        GetUpdatesResponse response = GetUpdatesResponse.fromProto(r);
+        response.getTransaction().ifPresent(transaction -> {
+            for (Event event : transaction.getEvents()) {
+                if (event instanceof CreatedEvent createdEvent) {
+                    Iou.Contract contract = Iou.Contract.fromCreatedEvent(createdEvent);
+                    // update local cache or trigger side effects
+                } else if (event instanceof ArchivedEvent archivedEvent) {
+                    // remove from local cache
+                }
+            }
+        });
+    }
+    public void onError(Throwable throwable) { /* handle error */ }
+    public void onCompleted() { /* stream ended */ }
+});
+```
+
+In cn-quickstart, PQS handles read-side projection, so the backend does not maintain its own event-sourced state. If you are not using PQS, streaming transactions and maintaining your own projections is the alternative.
+
+## Error Handling
+
+Canton uses structured error codes. When a command fails, the Ledger API returns a gRPC `StatusRuntimeException` with a Canton-specific error code.
+
+<Accordion title="Common error categories">
+- **NOT_FOUND** — The contract ID does not exist or is not visible to the submitting party.
+- **ALREADY_EXISTS** — A duplicate command was submitted (commands are deduplicated by command ID).
+- **INVALID_ARGUMENT** — The command payload does not match the template or choice signature.
+- **FAILED_PRECONDITION** — A contract was archived between the time you read it and the time you exercised a choice on it (contention).
+</Accordion>
+
+In Java, catch `StatusRuntimeException` and inspect the status code:
+
+```java
+import io.grpc.StatusRuntimeException;
+import io.grpc.Status;
+
+try {
+    ledger.exerciseAndGetResult(contractId, choice, commandId).join();
+} catch (CompletionException e) {
+    if (e.getCause() instanceof StatusRuntimeException sre) {
+        if (sre.getStatus().getCode() == Status.Code.NOT_FOUND) {
+            // contract was archived — re-query PQS and retry
+        }
+    }
+}
+```
+
+For contention errors, a retry strategy often resolves the issue: re-read the current contract ID from PQS, then resubmit the command.
+
+<Note>
+Set a unique command ID on each new submission attempt. The Ledger API deduplicates commands by this ID, which prevents double-submission if your backend retries a command whose response was lost in transit.
+</Note>
+
+## Backend Module Structure
+
+The cn-quickstart backend follows this module structure under `backend/src/main/java/com/digitalasset/quickstart/`:
+
+| Package | Responsibility |
+|---|---|
+| `service/` | REST endpoint implementations. Each endpoint combines a PQS query or a Ledger API command. |
+| `ledger/` | The gRPC Ledger API client. Submits commands to the validator. |
+| `repository/` | Domain-specific PQS query methods. |
+| `pqs/` | Low-level SQL generation and PostgreSQL access. |
+| `security/` | OAuth2 bearer token validation and party authentication. |
+| `config/` | Spring Boot configuration properties. |
+| `utility/` | JSON configuration, tracing, and helper methods. |
+
+This structure cleanly separates read concerns (PQS) from write concerns (Ledger API) while keeping the REST layer thin.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Frontend Development" icon="browser" href="/appdev/building/frontend-dev">
+    Build a React UI that consumes this backend's REST API.
+  </Card>
+  <Card title="Canton Coin Integration" icon="coins" href="/appdev/building/canton-coin-integration">
+    Handle traffic costs and wallet integration for payments.
+  </Card>
+  <Card title="Observability" icon="chart-line" href="/appdev/building/observability">
+    Add logging, metrics, and tracing to your backend service.
+  </Card>
+  <Card title="cn-quickstart" icon="github" href="https://github.com/digital-asset/cn-quickstart">
+    Full working backend implementation to reference.
+  </Card>
+</CardGroup>

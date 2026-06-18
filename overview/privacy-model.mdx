@@ -1,0 +1,236 @@
+---
+title: "Canton Privacy Model Explained"
+sidebarTitle: "Privacy Model"
+description: "How Canton's sub-transaction privacy works: view decomposition, stakeholder visibility rules, disclosure patterns, and common design mistakes."
+---
+
+Canton's privacy model is its defining feature. Every other blockchain platform treats privacy as something to add on top; Canton builds it into the protocol. This page explains how sub-transaction privacy works in practice, what guarantees it provides, and how to design for it correctly.
+
+## The privacy-integrity tension
+
+On most blockchains, transaction integrity requires global visibility. Every validator sees every transaction so it can verify that no double-spends occurred and all rules were followed.
+
+| Requirement | Traditional approach | Problem |
+|-------------|---------------------|---------|
+| **Integrity** | Validators verify all transactions | Requires visibility into every transaction |
+| **Verification** | Validators see transaction content | Exposes private data to all validators |
+| **Privacy** | Hide transaction content | Undermines integrity verification |
+
+This is the trade-off traditional blockchains force you to make. Canton resolves it by changing what verification means: validators only need to verify the transactions that affect their parties.
+
+## Sub-transaction privacy
+
+Canton decomposes transactions into **views** — each view containing only the portions a specific party is entitled to see. Participants see only those parts of a transaction they have a stake in. For the rest of the transaction, they see neither payload nor metadata about which other parties are involved.
+
+### How view decomposition works
+
+When a transaction involves multiple parties, Canton:
+
+1. **Decomposes** the transaction into views based on stakeholder relationships
+2. **Encrypts** each view for its specific recipients
+3. **Distributes** only the entitled views to each participant via the synchronizer
+4. **Validates** each view independently at the relevant participant
+5. **Confirms** based on each party's view alone
+
+```mermaid
+flowchart LR
+    subgraph FT[Full Transaction]
+        TX[Alice pays Bob,<br>Bob pays Charlie]
+    end
+
+    TX --> DECOMPOSE[Decompose into Views]
+
+    DECOMPOSE --> VA[Alice's View<br>- Alice pays Bob<br>- Encrypted rest]
+    DECOMPOSE --> VB[Bob's View<br>- Alice pays Bob<br>- Bob pays Charlie]
+    DECOMPOSE --> VC[Charlie's View<br>- Encrypted context<br>- Bob pays Charlie]
+```
+
+In this example, Alice and Charlie are connected through Bob in a single atomic transaction. But Alice never learns about Charlie, and Charlie never learns about Alice.
+
+| Party | Sees | Does not see |
+|-------|------|--------------|
+| **Alice** | Her payment to Bob | Bob's payment to Charlie; Charlie's identity |
+| **Bob** | Both payments (involved in both) | Nothing |
+| **Charlie** | His receipt from Bob | Alice's involvement; original source of funds |
+| **Synchronizer** | Encrypted messages only | Any transaction content |
+
+## Stakeholder visibility rules
+
+Visibility in Canton follows two core principles.
+
+### Principle 1: parties see actions they have a stake in
+
+| Role | Visibility |
+|------|------------|
+| **Signatory** | Always sees the contract and all events on it |
+| **Observer** | Sees the contract by explicit declaration |
+| **Controller** | Sees choices they can exercise and the consequences |
+
+### Principle 2: parties who see an action see its consequences
+
+If you are entitled to see an action, you see the contract creates and archives that result from it. This enables independent verification — you can confirm the action was executed correctly based on the outcomes you observe.
+
+## Privacy guarantees
+
+Canton provides the following privacy guarantees by design:
+
+- **Transaction content** is visible only to authorized parties — signatories, observers, and controllers
+- **Synchronizer operators** cannot read transaction data; they see only encrypted messages
+- **No metadata leakage** for parties not entitled to see an action — other parties and participants are invisible to you if you're not entitled to see their involvement
+- **Validators store only** data for their hosted parties — there is no global state replication
+
+## Privacy patterns
+
+### Pattern 1: Bilateral agreement
+
+Only two signatories see the contract. Maximum privacy for two-party agreements.
+
+```haskell
+template Agreement
+  with
+    partyA : Party
+    partyB : Party
+    terms  : Text
+  where
+    signatory partyA, partyB
+```
+
+**Use when:** Two parties need a private agreement with no third-party visibility.
+
+**Visibility:** Only `partyA` and `partyB`.
+
+### Pattern 2: Selective disclosure via observers
+
+Add specific parties as observers when they need visibility but not control.
+
+```haskell
+template Security
+  with
+    issuer    : Party
+    owner     : Party
+    regulator : Party
+    amount    : Decimal
+  where
+    signatory issuer
+    observer owner, regulator
+
+    choice Transfer : ContractId Security
+      with newOwner : Party
+      controller owner
+      do create this with owner = newOwner
+```
+
+**Use when:** A third party needs visibility for compliance or audit purposes.
+
+**Visibility:** `issuer` (signatory), `owner` and `regulator` (observers). The owner is also the controller of `Transfer`.
+
+### Pattern 3: Divulgence
+
+When contracts are used inside a transaction, parties to that transaction may learn about them automatically. This is called **divulgence**.
+
+```haskell
+template Trade
+  with
+    buyer  : Party
+    seller : Party
+    assetId : ContractId Asset
+  where
+    signatory buyer, seller
+
+    choice Execute : ()
+      controller buyer
+      do
+        asset <- fetch assetId  -- Bob (buyer) now sees Alice's Asset contract
+        ...
+```
+
+**What happens:** When `Execute` runs, `buyer` sees the `Asset` contract that `seller` owns, even if they were not originally an observer of that contract.
+
+<Warning>
+  Divulgence can inadvertently reveal information. Always trace through transaction composition to understand what gets divulged to which parties.
+</Warning>
+
+## Privacy and auditability together
+
+Canton lets you have both privacy and auditability. The key is explicit design.
+
+### Auditor as observer
+
+Add an auditor party as an explicit observer on contracts that require an audit trail:
+
+```haskell
+template AuditedTransaction
+  with
+    payer    : Party
+    payee    : Party
+    auditor  : Party
+    amount   : Decimal
+  where
+    signatory payer, payee
+    observer auditor
+```
+
+### Time-bounded audit access
+
+You can design workflow patterns that grant temporary audit access, then revoke it by archiving the audit contract. This gives regulators what they need without permanent visibility.
+
+## Common design mistakes
+
+### Mistake 1: Over-sharing via observers
+
+```haskell
+-- Avoid this pattern
+template BroadcastData
+  with
+    owner    : Party
+    allUsers : [Party]   -- every user sees this contract
+    data     : Text
+  where
+    signatory owner
+    observer allUsers
+```
+
+Adding large lists of observers exposes data to parties who may not need it. Only add observers who genuinely require visibility.
+
+### Mistake 2: Ignoring divulgence
+
+Composing multiple contracts in a single transaction can reveal information to parties who were not original stakeholders. Always understand which contracts get fetched and who participates in each transaction.
+
+### Mistake 3: Timing attacks
+
+Even without seeing content, observers might infer information from:
+- When transactions occur
+- Transaction frequencies
+- Patterns of activity
+
+Consider batching sensitive operations and designing workflows to minimize timing information leakage where it matters.
+
+## Privacy design checklist
+
+Before deploying a Canton application, work through these questions:
+
+| Question | What to check |
+|----------|--------------|
+| **Who are the signatories?** | They always see everything — is that correct? |
+| **Who needs to observe?** | Add observers deliberately, not by default |
+| **What gets divulged?** | Trace all `fetch` calls in transaction compositions |
+| **What do contract keys reveal?** | Keys must not encode sensitive relationships |
+| **What can timing reveal?** | Consider patterns, not just payload content |
+| **Who is my validator?** | They see all your data — have you chosen carefully? |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    Understand the public network infrastructure that routes encrypted views.
+  </Card>
+  <Card title="Ledger model" icon="database" href="/overview/ledger-model">
+    See how contracts, events, and views relate to each other.
+  </Card>
+  <Card title="Trust model" icon="shield" href="/overview/trust-model">
+    Understand the full trust model — what you trust and who you trust it for.
+  </Card>
+  <Card title="Glossary" icon="book" href="/overview/glossary">
+    Reference for privacy-related terminology.
+  </Card>
+</CardGroup>

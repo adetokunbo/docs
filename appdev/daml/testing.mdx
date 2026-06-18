@@ -1,0 +1,323 @@
+---
+title: "Testing Daml Contracts with Daml Script"
+sidebarTitle: "Testing"
+description: "Write and run Daml Script tests to verify contract logic, authorization rules, and multi-party workflows — then integrate with the sandbox for end-to-end testing."
+---
+
+Daml Script is the primary tool for testing your Daml smart contracts. It lets you simulate multi-party ledger interactions in-process: allocate parties, submit transactions, assert outcomes, and verify that unauthorized actions fail. This page covers how to write and run Daml Script tests, how to use `debug` and `trace` for troubleshooting, how to interpret coverage reports, and when to graduate from scripts to the local sandbox.
+
+<Tip>
+Load the companion project by running `dpm new intro-test --template daml-intro-test`.
+</Tip>
+
+## What Daml Script is
+
+A Daml Script is a function with type `Script ()` (or `Script a` when it returns a value). Inside a script, you can:
+
+- Allocate parties with `allocateParty`
+- Submit commands as a specific party with `submit`
+- Assert that a submission fails with `submitMustFail`
+- Query active contracts with `query`
+- Log output with `debug`
+
+Scripts run in-process without a real ledger, which makes them fast and deterministic — ideal for unit-testing your contract model.
+
+## Your first test
+
+Here is a test for the `Asset` template that verifies creation, transfer, and unauthorized access:
+
+```haskell
+module Test.Intro.Asset where
+
+import Daml.Script
+import Intro.Asset
+
+testAsset : Script ()
+testAsset = do
+  -- Allocate parties
+  alice    <- allocateParty "Alice"
+  bob      <- allocateParty "Bob"
+  usdBank  <- allocateParty "USD_Bank"
+
+  -- Bank issues an asset to Alice
+  assetCid <- submit usdBank do
+    createCmd Asset with
+      issuer    = usdBank
+      owner     = alice
+      symbol    = "USD"
+      quantity  = 1000.0
+      observers = []
+
+  -- Alice shows the asset to Bob
+  assetCid <- submit alice do
+    exerciseCmd assetCid SetObservers with newObservers = [bob]
+
+  -- Alice splits the asset
+  (splitCid, remainderCid) <- submit alice do
+    exerciseCmd assetCid Split with splitAmount = 300.0
+
+  -- Bob cannot exercise choices on Alice's asset
+  submitMustFail bob do
+    exerciseCmd splitCid Transfer with newOwner = bob
+
+  -- Verify the split amounts
+  Some splitAsset <- queryContractId alice splitCid
+  assertMsg "Split amount should be 300" (splitAsset.quantity == 300.0)
+
+  Some remainderAsset <- queryContractId alice remainderCid
+  assertMsg "Remainder should be 700" (remainderAsset.quantity == 700.0)
+
+  return ()
+```
+
+Key functions:
+
+| Function | Purpose |
+|----------|---------|
+| `allocateParty "Name"` | Creates a party on the local test ledger |
+| `submit party do ...` | Submits commands as `party`; fails the script if the submission fails |
+| `submitMustFail party do ...` | Asserts that the submission *fails*; the script fails if it succeeds |
+| `queryContractId party cid` | Fetches contract data as seen by `party`; returns `Optional a` |
+| `query @MyTemplate party` | Returns all active contracts of type `MyTemplate` visible to `party` |
+| `assertMsg "msg" condition` | Fails the script with a message if the condition is `False` |
+
+## Running scripts in VS Code
+
+When you open a `.daml` file in VS Code, the Daml extension compiles it in the background. Any `Script` definition shows a **Script results** lens above it. Click the lens to open a side panel with:
+
+- **Table view** — shows the active contracts at the end of the script. One table per template, one row per active contract, one column per field. Each column shows which parties can see the contract.
+- **Transaction view** — shows every transaction and sub-transaction executed by the script, with party visibility annotations and the full action tree.
+
+Use the table view to verify your contract's final state. Use the transaction view to trace authorization through nested choices.
+
+**Try this:** In `testAsset` above, remove the `SetObservers` step and observe how Bob's visibility changes in the table view.
+
+## Running all tests with dpm
+
+For regression checks and CI, run all scripts in a package from the command line:
+
+```bash
+cd asset-tests
+dpm test
+```
+
+A successful run prints a test summary:
+
+```
+Test Summary
+
+daml/Test/Intro/Asset.daml:testAsset: ok, 2 active contracts, 5 transactions.
+daml/Test/Intro/Asset/Trade.daml:testTrade: ok, 4 active contracts, 12 transactions.
+```
+
+Each line shows the script name, whether it passed, the number of active contracts at the end, and the total transaction count.
+
+## Coverage report
+
+`dpm test` also prints a **coverage report** showing how many templates and choices were exercised by your test suite:
+
+```
+Modules external to this package:
+- External templates
+  7 defined
+  5 ( 71.4%) created in any tests
+- External template choices
+  27 defined
+  7 ( 25.9%) exercised in any tests
+```
+
+Use the coverage report to find untested templates and choices. Aim to test every choice with both a happy path (succeeds) and an unhappy path (`submitMustFail`).
+
+## Multi-package test structure
+
+Keep your contract model and your test scripts in separate Daml packages. This prevents test utilities from leaking into production `.dar` files:
+
+```
+my-app/
+├── asset/                    # Contract model — no daml-script dependency
+│   └── daml.yaml
+├── asset-tests/              # Tests — depends on asset
+│   └── daml.yaml
+├── multi-trade/              # Additional contract model
+│   └── daml.yaml
+├── multi-trade-tests/        # Tests for multi-trade
+│   └── daml.yaml
+└── multi-package.yaml        # Coordinates the full build
+```
+
+The `multi-package.yaml` lists all sub-packages:
+
+```yaml
+packages:
+  - ./asset
+  - ./asset-tests
+  - ./multi-trade
+  - ./multi-trade-tests
+```
+
+Build all packages in dependency order:
+
+```bash
+dpm build --all
+```
+
+Or build a single package (with its dependencies resolved automatically):
+
+```bash
+cd multi-trade-tests
+dpm build  # detects and builds asset and multi-trade first
+```
+
+## Debugging with debug and trace
+
+When a test fails or produces unexpected results, use `debug` and `trace` to print values at specific points in your script.
+
+**`debug`** is an action that prints when it is *executed*:
+
+```haskell
+testWithDebug : Script ()
+testWithDebug = do
+  alice <- allocateParty "Alice"
+  debug "About to create contract"
+  cid <- submit alice do
+    createCmd MyTemplate with owner = alice
+  debug ("Created contract with ID: " <> show cid)
+  return ()
+```
+
+**`trace`** prints when the expression is *evaluated* (useful for tracing pure computations):
+
+```haskell
+computedAmount : Decimal
+computedAmount = trace "computing amount" (100.0 * 1.05)
+```
+
+Output from `debug` and `trace` appears in the VS Code Script results panel (under the transaction view) and in the `dpm test` terminal output.
+
+<Note>
+Daml only shows you the last source location that triggered a print, not a full call stack. Full stack traces could violate sub-transaction privacy guarantees. For purely functional code, you can use the `DA.Stack` module to build custom stack traces, but this is rarely necessary.
+</Note>
+
+## Testing authorization failures
+
+Testing that unauthorized actions are rejected is just as important as testing the happy path. Use `submitMustFail` for this:
+
+```haskell
+testAuthorization : Script ()
+testAuthorization = do
+  alice  <- allocateParty "Alice"
+  bob    <- allocateParty "Bob"
+  hacker <- allocateParty "Hacker"
+
+  -- Alice creates a contract only she can archive
+  cid <- submit alice do
+    createCmd Token with owner = alice
+
+  -- Hacker cannot archive Alice's token
+  submitMustFail hacker do
+    archiveCmd cid
+
+  -- Bob cannot exercise a choice he is not the controller of
+  submitMustFail bob do
+    exerciseCmd cid Transfer with newOwner = bob
+
+  -- Alice can archive her own token
+  submit alice do
+    archiveCmd cid
+```
+
+## Composing scripts
+
+You can call one script from another to avoid repetition. The output of a script can be bound and passed to the next:
+
+```haskell
+-- Setup script: creates parties and issues initial assets
+setupRoles : Script (Party, Party, Party)
+setupRoles = do
+  alice   <- allocateParty "Alice"
+  bob     <- allocateParty "Bob"
+  usdBank <- allocateParty "USD_Bank"
+  -- ... create AssetHolder contracts ...
+  return (alice, bob, usdBank)
+
+-- Test script: uses the setup output
+testIssuance : Script ()
+testIssuance = do
+  (alice, bob, usdBank) <- setupRoles
+  -- ... test issuance logic ...
+  return ()
+```
+
+## When to use the sandbox instead of Daml Script
+
+Daml Script runs in-process and is the right tool for unit-testing your Daml model. Graduate to the **sandbox** when you need to test integration concerns:
+
+| Use Daml Script for | Use the sandbox for |
+|---------------------|---------------------|
+| Contract logic and authorization rules | Ledger API (gRPC or JSON) integration |
+| Choice behavior and multi-party workflows | Codegen-generated Java or TypeScript client testing |
+| Edge cases and invariants | Authorization token handling |
+| Fast, deterministic unit tests | Multi-participant configurations |
+
+Start the local sandbox from the `quickstart/` directory:
+
+```bash
+make start
+```
+
+Or from any project directory using `dpm`:
+
+```bash
+dpm sandbox
+```
+
+The sandbox starts a local participant on `localhost:6865` (gRPC) and `localhost:7575` (JSON API).
+
+## When to use a full LocalNet
+
+The CN Quickstart's LocalNet configuration runs a complete Canton Network locally — participant, sequencer, mediator, and Splice applications. Use LocalNet instead of the sandbox when you need to test:
+
+- Canton Coin transfers and traffic purchase
+- Wallet SDK integration
+- Splice API interactions (Scan API, Validator API)
+- End-to-end application flows that touch the Global Synchronizer
+
+See the [Quickstart guide](/appdev/quickstart) for instructions on starting LocalNet.
+
+## Test checklist
+
+Before deploying a new contract model to DevNet or TestNet, make sure your test suite covers:
+
+<Accordion title="Happy path coverage">
+  Every `choice` in every `template` is exercised at least once in a script where the submission succeeds. Check the `dpm test` coverage report — aim for 100% choice coverage.
+</Accordion>
+
+<Accordion title="Authorization failures">
+  Every `controller` is tested with `submitMustFail` using a party that is NOT the controller. This verifies the authorization rules are correct, not just the happy path.
+</Accordion>
+
+<Accordion title="Ensure clause violations">
+  Any template with an `ensure` clause is tested by attempting to create a contract that violates the invariant with `submitMustFail`.
+</Accordion>
+
+<Accordion title="Multi-party workflows">
+  Propose-Accept, delegation, and multi-party agreement patterns are tested end-to-end with all parties exercising their respective choices.
+</Accordion>
+
+<Accordion title="Observer visibility">
+  After each workflow step, use `queryContractId` to verify that the right parties can see the expected contracts, and that parties who should NOT see a contract do not have access to it.
+</Accordion>
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Design Patterns" icon="shapes" href="/appdev/daml/design-patterns">
+  Review the multi-party patterns — each one has testing implications that your test suite should cover.
+</Card>
+
+<Card title="Canton Quickstart" icon="rocket" href="/appdev/quickstart">
+  Run a full-stack Canton application locally and test it against a real ledger API.
+</Card>
+
+</CardGroup>

@@ -1,0 +1,217 @@
+---
+title: "JavaScript and TypeScript Bindings for Canton Ledger API"
+sidebarTitle: "JavaScript"
+description: "Generate TypeScript types and companion objects from your Daml packages with dpm codegen-js and use them with the Canton JSON Ledger API."
+---
+
+The JavaScript/TypeScript bindings produce strongly-typed code from your compiled Daml packages. The generated types make it easier to construct contract payloads and work with JSON when calling the Canton JSON Ledger API from Node.js or browser applications. The code generator is installed as part of the Daml SDK and invoked via `dpm codegen-js`.
+
+## Code Generation
+
+Generate TypeScript bindings from a compiled DAR file:
+
+```bash
+dpm codegen-js .daml/dist/my-project-0.0.1.dar -o ui/daml.js -s daml.js
+```
+
+To configure code generation in your `daml.yaml`:
+
+```yaml
+sdk-version: 3.4.11
+name: my-project
+source: daml
+version: 0.0.1
+dependencies:
+  - daml-prim
+  - daml-stdlib
+codegen:
+  js:
+    output-directory: ui/daml.js
+    npm-scope: daml.js
+```
+
+Then run:
+
+```bash
+dpm codegen-js
+```
+
+To see all available options:
+
+```bash
+dpm codegen-js --help
+```
+
+```
+DAR-FILES    DAR files to generate TypeScript bindings for
+-o DIR       Output directory for the generated packages
+-s SCOPE     NPM scope name for the generated packages; defaults to daml.js
+-h,--help    Show this help text
+```
+
+## Type Mapping
+
+Daml built-in types map to TypeScript types as follows. Note that numeric types alias to `string` to avoid precision loss during JSON serialization:
+
+| Daml type | TypeScript type | TypeScript definition |
+|---|---|---|
+| `()` | `Unit` | `{}` |
+| `Bool` | `Bool` | `boolean` |
+| `Int` | `Int` | `string` |
+| `Decimal` | `Decimal` | `string` |
+| `Numeric ν` | `Numeric` | `string` |
+| `Text` | `Text` | `string` |
+| `Time` | `Time` | `string` |
+| `Party` | `Party` | `string` |
+| `[τ]` | `List<τ>` | `τ[]` |
+| `Date` | `Date` | `string` |
+| `ContractId τ` | `ContractId<τ>` | `string` |
+| `Optional τ` | `Optional<τ>` | `null \| τ` (nested: `[] \| [τ]`) |
+| `TextMap τ` | `TextMap<τ>` | `{ [key: string]: τ }` |
+
+<Note>
+The TypeScript types `Time`, `Decimal`, `Numeric`, and `Int` all alias to `string`. This is intentional — it avoids precision loss when these values are serialized over the JSON Ledger API.
+</Note>
+
+## Generated Code Examples
+
+### Records
+
+A Daml record:
+
+```haskell
+data Person =
+  Person with
+    name  : Text
+    party : Party
+    age   : Int
+```
+
+Generates this TypeScript type:
+
+```typescript
+type Person = {
+  name:  string;
+  party: damlTypes.Party;
+  age:   damlTypes.Int;
+}
+```
+
+### Variants (Sum Types)
+
+A Daml variant:
+
+```haskell
+data Expr a =
+    Lit a
+  | Var Text
+  | Add (Expr a, Expr a)
+```
+
+Generates a TypeScript discriminated union:
+
+```typescript
+type Expr<a> =
+  | { tag: 'Lit'; value: a }
+  | { tag: 'Var'; value: string }
+  | { tag: 'Add'; value: Tuple2<Expr<a>, Expr<a>> }
+```
+
+### Enums
+
+A Daml enum:
+
+```haskell
+data Color = Red | Blue | Yellow
+```
+
+Generates a TypeScript string union plus a companion object:
+
+```typescript
+type Color = 'Red' | 'Blue' | 'Yellow'
+
+const Color: damlTypes.Serializable<Color> &
+  { readonly keys: Color[] } &
+  { readonly [e in Color]: e }
+```
+
+### Templates and Choices
+
+For a Daml template:
+
+```haskell
+template Iou
+  with
+    issuer   : Party
+    owner    : Party
+    currency : Text
+    amount   : Decimal
+  where
+    signatory issuer
+    choice Transfer : ContractId Iou
+      with newOwner : Party
+      controller owner
+      do create this with owner = newOwner
+```
+
+The codegen produces types for the template and each choice:
+
+```typescript
+type Transfer = {
+  newOwner: damlTypes.Party;
+}
+
+type Iou = {
+  issuer:   damlTypes.Party;
+  owner:    damlTypes.Party;
+  currency: string;
+  amount:   damlTypes.Numeric;
+}
+```
+
+And a companion object `Iou` that implements `damlTypes.Template<Iou, undefined>`, giving you access to the choice definitions:
+
+```typescript
+// Iou.Archive  — the built-in archive choice
+// Iou.Transfer — the Transfer choice defined above
+```
+
+## Using Generated Types with the JSON Ledger API
+
+Use the generated types when building request bodies for the JSON Ledger API:
+
+```typescript
+import { Iou } from '@daml.js/my-project/lib/Main'
+
+// Create a contract
+const createBody = {
+  commands: [{
+    CreateCommand: {
+      templateId: Iou.templateId,
+      createArguments: {
+        issuer:   alicePartyId,
+        owner:    alicePartyId,
+        currency: 'USD',
+        amount:   '1000.00',
+      }
+    }
+  }],
+  userId:    'ledger-api-user',
+  commandId: 'create-iou-001',
+  actAs:     [alicePartyId],
+  readAs:    [alicePartyId],
+}
+
+const response = await fetch('http://localhost:7575/v2/commands/submit-and-wait', {
+  method:  'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  body:    JSON.stringify(createBody),
+})
+```
+
+## Related Pages
+
+- [dpm CLI reference](/sdks/cli/dpm) — Full `dpm codegen-js` options
+- [Java bindings](/sdks/bindings/java) — Alternative bindings for JVM-based backends
+- [JSON Ledger API](/sdks/api/json-api) — The HTTP API these types are used with
+- [Community bindings](/sdks/bindings/community) — Bindings for Python, Rust, Go, and other languages

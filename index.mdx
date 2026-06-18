@@ -1,0 +1,83 @@
+---
+title: "Canton Network Documentation"
+sidebarTitle: "Home"
+description: "Build privacy-first, multi-party blockchain applications on Canton Network using Daml smart contracts and the Global Synchronizer."
+---
+
+Canton is a privacy-first blockchain platform that lets you build regulatory-grade tokenization and multi-party applications. Smart contracts are written in Daml, a purpose-built language that puts authorization and privacy at the center of every transaction.
+
+<CardGroup cols={3}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Learn what Canton is, who it's for, and how it solves the problem of multi-party data sharing at scale.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install the Daml SDK, run a local Canton node, and submit your first transaction in under 15 minutes.
+  </Card>
+  <Card title="Core Concepts" icon="lightbulb" href="/core-concepts">
+    Understand contracts, parties, signatories, choices, and the Global Synchronizer before you write your first line of code.
+  </Card>
+</CardGroup>
+
+## Build on Canton
+
+<CardGroup cols={2}>
+  <Card title="App Development" icon="code" href="/appdev/choose-your-path">
+    Seven progressive modules take you from Daml fundamentals to production-ready full-stack applications.
+  </Card>
+  <Card title="Global Synchronizer" icon="server" href="/global-synchronizer/overview">
+    Deploy and operate a Canton validator node to participate in the network and enable your users.
+  </Card>
+  <Card title="Integrations" icon="plug" href="/integrations/overview">
+    Connect wallets, exchanges, and dApps to Canton Network using the dApp SDK and Wallet Gateway.
+  </Card>
+  <Card title="SDKs & APIs" icon="wrench" href="/sdks/overview">
+    Explore the Daml SDK, Java and TypeScript bindings, CLI tools, and the full Ledger API reference.
+  </Card>
+</CardGroup>
+
+## Get started quickly
+
+<Steps>
+  <Step title="Install the Daml SDK">
+    Download and install the Daml SDK to get the compiler, CLI tools, and a local sandbox environment.
+    ```bash
+    curl -sSL https://get.daml.com/ | sh
+    ```
+  </Step>
+  <Step title="Create your first Daml project">
+    Scaffold a new project with the `daml new` command and explore the generated contract templates.
+    ```bash
+    daml new my-canton-app --template quickstart-java
+    cd my-canton-app
+    ```
+  </Step>
+  <Step title="Run a local Canton node">
+    Start a local sandbox so you can develop and test contracts without connecting to a live network.
+    ```bash
+    daml sandbox
+    ```
+  </Step>
+  <Step title="Deploy your contracts">
+    Upload your compiled Daml archive (.dar) to the running node and start building your application backend.
+    ```bash
+    daml deploy
+    ```
+  </Step>
+</Steps>
+
+## Key concepts
+
+<CardGroup cols={2}>
+  <Card title="Daml Smart Contracts" icon="file-code" href="/appdev/daml/language-fundamentals">
+    Daml contracts encode the rights and obligations of multiple parties. Learn templates, choices, and authorization.
+  </Card>
+  <Card title="Privacy Model" icon="lock" href="/overview/privacy-model">
+    Canton only shares contract data with the parties who need to see it — privacy is enforced at the protocol level.
+  </Card>
+  <Card title="Canton Coin" icon="coins" href="/overview/canton-coin">
+    The native utility token used to pay for transaction traffic on the Global Synchronizer.
+  </Card>
+  <Card title="Canton Console" icon="terminal" href="/global-synchronizer/console/overview">
+    An interactive REPL for managing Canton nodes, topology, and performing operational tasks.
+  </Card>
+</CardGroup>

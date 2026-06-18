@@ -1,0 +1,119 @@
+---
+title: "Backing Up and Recovering Validator Node Data"
+sidebarTitle: "Backups"
+description: "Back up Canton validator node identities and Postgres databases, understand ordering requirements, and plan for disaster recovery and historical audits."
+---
+
+Canton Network components are designed to be crash-fault-tolerant, but hardware failures, misconfiguration, or software bugs can leave your node in a state it cannot recover from on its own. Regular backups protect you from these scenarios and are essential for any production validator.
+
+<Warning>
+**If you lose your private keys, you lose access to your Canton Coins.** Back up your node identities immediately after your validator is onboarded, and keep those backups up to date. Treat identity backups as highly sensitive — they contain your participant's private keys (unless you use an external KMS).
+</Warning>
+
+You need two types of backups:
+
+<CardGroup cols={2}>
+  <Card title="Node Identity Backups" icon="key">
+    Contains your participant's cryptographic keys and identity material. Required to recover your Canton Coin holdings and restore your node's identity on the network.
+  </Card>
+  <Card title="Postgres Database Backups" icon="database">
+    Contains your ledger state and application data. Required to recover from a full node failure without replaying all history from scratch.
+  </Card>
+</CardGroup>
+
+## Backing up node identities
+
+Once your validator is up and onboarded, export your node's identities and store the export in a secure location outside your cluster — for example, a cloud secret manager or encrypted offline storage.
+
+Fetch your identities from the validator app API:
+
+```bash
+curl -H "Authorization: Bearer <token>" \
+  https://wallet.validator.YOUR_HOSTNAME/api/validator/v0/admin/participant/identities
+```
+
+Replace `<token>` with an OAuth2 Bearer Token issued by your OIDC provider with sufficient claims to access the validator admin API.
+
+For a Docker Compose deployment, replace the URL with `http://wallet.localhost`:
+
+```bash
+curl -H "Authorization: Bearer <token>" \
+  http://wallet.localhost/api/validator/v0/admin/participant/identities
+```
+
+If you are running Docker Compose **without authentication**, use the included utility script to generate a token:
+
+```bash
+python get-token.py administrator
+```
+
+Then use the generated token in the `curl` command above.
+
+<Note>
+If you configured your validator to use an external KMS, the identity backup will not contain the private key material (since keys are stored in the KMS). The backup still contains your identity material and is needed for recovery. See [Key Management](/global-synchronizer/operations/key-management) for KMS-specific considerations.
+</Note>
+
+## Backing up Postgres databases
+
+Back up all Postgres instances at least **every 4 hours**. Your validator deployment has two databases that must both be backed up:
+
+1. **Validator app database** — stores application state and event records.
+2. **Participant database** — stores the ledger state and Canton participant data.
+
+### Ordering requirement
+
+<Warning>
+The validator app database backup **must be completed before** you start the participant database backup. This strict ordering prevents inconsistencies between the two stores during recovery. Do not run both backups in parallel.
+</Warning>
+
+### Docker Compose backup
+
+For Docker Compose deployments, use the `pg_dump` commands below. This creates two dump files — one for each database:
+
+```bash
+# Step 1: Back up the validator app database first
+docker compose exec postgres pg_dump -U cnadmin validator_app > validator_app_backup_$(date +%Y%m%d_%H%M%S).sql
+
+# Step 2: Only after the validator backup completes, back up the participant database
+docker compose exec postgres pg_dump -U cnadmin participant > participant_backup_$(date +%Y%m%d_%H%M%S).sql
+```
+
+Store the dump files in a location external to your deployment machine.
+
+### Kubernetes backup
+
+For Kubernetes deployments, choose one of these approaches:
+
+- **`pg_dump`** — connect to your Postgres pod or managed database and run `pg_dump`. This works for both in-cluster PostgreSQL and managed services.
+- **Persistent Volume snapshots** — if your cloud provider supports volume snapshots, take snapshots of the PVCs attached to your Postgres pods. Follow the same ordering requirement: snapshot the validator app PVC first, then the participant PVC.
+- **Managed database backup tools** — GCP Cloud SQL, AWS RDS, and Azure Database for PostgreSQL each provide point-in-time recovery and automated backup schedules. Configure the backup window to align with the ordering requirement.
+
+## Recovery
+
+Super Validators retain the information required to recover your **Canton Coin holdings** from a node identity backup. However:
+
+- Super Validators **do not** retain transaction details from applications they are not involved in.
+- If you have other applications installed, only your own Postgres backups can recover their data.
+
+Recovery involves:
+1. Restoring your Postgres databases from backup.
+2. Importing your node identity backup to restore your participant's keys and identity.
+3. Redeploying your validator and reconnecting to the network.
+
+Contact your SV sponsor for guidance on the recovery process specific to your situation.
+
+## Historical backups for audit and pruning
+
+If you have enabled [participant pruning](/global-synchronizer/deployment/kubernetes#participant-pruning), your node discards ledger history beyond the configured retention window. If you need to preserve that history for future audits, you must retain **historical backups**.
+
+The rule is:
+
+> The time gap between any two consecutive historical backups must be **smaller than your pruning retention window**.
+
+For example, if your pruning window is 30 days, your historical backups must be spaced no more than 30 days apart — otherwise the gap between backups will contain history that has been pruned and cannot be recovered.
+
+Additionally, retain backups **across logical synchronizer upgrades** so that you can reconstruct state from any point in your node's history.
+
+<Tip>
+A 30-day pruning window is a reasonable default for most production validators. Sequencer events are also pruned after 30 days, so you cannot catch up with the network after a longer downtime regardless of your local data retention.
+</Tip>

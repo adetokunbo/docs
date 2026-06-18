@@ -1,0 +1,135 @@
+---
+title: "Scan API: Query Network State and Transaction History"
+sidebarTitle: "Scan API"
+description: "Use the public Canton Scan API to query Global Synchronizer state, Canton Coin transaction history, aggregates, and network reference data."
+---
+
+The Scan API provides public, read-only access to data recorded by a Super Validator (SV) node. It is part of the Splice application layer and covers Canton Coin transaction history, aggregates, reference data, and Global Synchronizer connectivity information. The Scan API requires no authentication — it is designed for third-party integrations like network analytics, block explorers, and financial accounting tools.
+
+## Architecture
+
+The Scan App runs as part of a Canton Super Validator (SV) node. It subscribes to the SV Participant's transaction stream as the DSO (Decentralized Synchronizer Operations) Daml party and stores the resulting data in a schema optimized for multiple querying scenarios:
+
+```mermaid
+flowchart LR
+    SV["SV Participant Node"] -->|"Transaction Stream"| ScanApp["Scan App"]
+    ScanApp -->|"Stores"| DB[("Scan Database")]
+    Client["Your App"] -->|"REST API"| ScanApp
+```
+
+The Scan App observes Canton Coin transfers and governance operations. Custom Daml application data is not visible unless it involves the DSO party directly.
+
+## API Surface
+
+The Scan API is organized into six sub-APIs:
+
+<CardGroup cols={2}>
+  <Card title="Bulk Data API">
+    Complete history of updates and ACS snapshots as recorded on the SV participant. Use this for full audit trails and comprehensive data exports.
+  </Card>
+  <Card title="Aggregates API">
+    Summarized statistics about Canton Coin activity — totals, averages, and counts over configurable time windows.
+  </Card>
+  <Card title="Canton Coin Reference Data API">
+    Current Canton Coin parameters: issuance rates, holding fees, transfer fees, and the current open mining round.
+  </Card>
+  <Card title="Current State API">
+    Active Canton Coin holdings and current synchronizer traffic data — what is on the ledger right now.
+  </Card>
+  <Card title="Global Synchronizer Connectivity API">
+    Sequencer endpoints, connection parameters, and everything a validator needs to connect to the Global Synchronizer.
+  </Card>
+  <Card title="Global Synchronizer Operations API">
+    Round status, reward information, and governance data for the current synchronizer epoch.
+  </Card>
+</CardGroup>
+
+## LocalNet Endpoints
+
+In the cn-quickstart LocalNet environment, the Scan API is available at:
+
+```
+http://scan.localhost:4000
+```
+
+For example:
+
+```bash
+# No authentication required
+curl http://scan.localhost:4000/api/scan/v0/global-domain/members
+```
+
+## Example Queries
+
+### Get Global Synchronizer Members
+
+Retrieve the list of current Global Synchronizer members (Super Validators):
+
+```bash
+curl http://scan.localhost:4000/api/scan/v0/global-domain/members
+```
+
+### Get Current Open Mining Round
+
+```bash
+curl http://scan.localhost:4000/api/scan/v0/open-and-issuing-mining-rounds
+```
+
+### Get Canton Coin Reference Data
+
+```bash
+curl http://scan.localhost:4000/api/scan/v0/wallet-balance-changes
+```
+
+### Query ACS Snapshots (Bulk Data)
+
+The bulk data API lets you page through all updates and ACS snapshots recorded on the SV:
+
+```bash
+curl "http://scan.localhost:4000/api/scan/v0/updates?after=0&limit=100"
+```
+
+## BFT Reads via the Scan Proxy
+
+Instead of reading from a single SV's Scan API, you can use the **Scan Proxy** exposed by a validator node. The Scan Proxy queries multiple SVs and returns results only when a quorum agrees, providing Byzantine Fault Tolerant (BFT) consistency:
+
+```
+http://localhost:3000/api/scan-proxy/...
+```
+
+For production integrations requiring high assurance, prefer the Scan Proxy over direct SV Scan API calls.
+
+## Connecting to a Specific SV
+
+You can connect directly to any Super Validator's Scan API or read from multiple SVs and compare the results for additional assurance. The list of current SV Scan endpoints is available through the Global Synchronizer Connectivity API itself:
+
+```bash
+# Get the current SV node URLs from the network
+curl http://scan.localhost:4000/api/scan/v0/dso-party-and-participants
+```
+
+## OpenAPI Reference
+
+The full OpenAPI specification for the Scan API is published at:
+
+- [scan.yaml in the Splice repository](https://github.com/canton-network/splice/blob/main/apps/scan/src/main/openapi/scan.yaml)
+
+The spec is also served at runtime by the Scan App node. In LocalNet:
+
+```bash
+curl http://scan.localhost:4000/api/scan/v0/api-docs
+```
+
+## Stability and Versioning
+
+The Scan API (`scan.yaml`) is an **external API** with backwards compatibility guarantees. Minor additions (new fields, new endpoints) are non-breaking. Removals and field renames are treated as breaking changes and require a version increment.
+
+<Tip>
+If you are building a production integration, pin to a specific Splice version and test against the OpenAPI spec before upgrading. The [Splice changelog](https://github.com/canton-network/splice/blob/main/CHANGELOG.md) notes breaking changes to external APIs.
+</Tip>
+
+## Related Pages
+
+- [Splice APIs overview](/sdks/api/splice-apis) — All Splice REST APIs and where to find their specs
+- [Ledger API](/sdks/api/ledger-api) — For direct access to contract state and transaction streams
+- [LocalNet](/sdks/tools/localnet) — Run a full local environment including the Scan App

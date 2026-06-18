@@ -1,0 +1,86 @@
+---
+title: "Prerequisites for Running a Canton Validator Node"
+sidebarTitle: "Prerequisites"
+description: "Hardware, software, and network requirements you must meet before deploying a Canton Network validator node on Docker Compose or Kubernetes."
+---
+
+Before you deploy a Canton validator node, make sure your environment meets the hardware, software, and network requirements described on this page. The figures below cover both the validator app and the Canton participant containers together. Requirements for Kubernetes deployments exclude overhead from the Kubernetes control plane and ingress controllers.
+
+<Note>
+The values in the tables below are reference starting points. Actual resource usage depends on your transaction volume and the number of applications hosted on your node. Monitor your production validator's CPU, memory, and database disk usage and adjust resources accordingly.
+</Note>
+
+## Hardware requirements
+
+Choose the profile that best matches your intended use:
+
+| Use case | App CPUs | App Memory | DB CPUs | DB Memory | DB disk |
+|---|---|---|---|---|---|
+| Experiments — local laptop or minimal VM | 1 | 6 GB | 1 | 1 GB | 1 GB |
+| Production validator with little activity | 2 | 8 GB | 2 | 4 GB | 10 GB |
+| Production validator for an app provider with moderate activity | 2 | 16 GB | 2 | 4 GB | 100 GB |
+
+<Tip>
+If you are hosting applications on your validator in addition to running the node itself, start with the "moderate activity" profile and scale up based on observed usage.
+</Tip>
+
+## Database latency
+
+The validator app and participant are sensitive to database latency. If you use a managed database service such as GCP Cloud SQL or AWS RDS, **allocate the database instance in the same region and availability zone** as your application containers. Cross-zone or cross-region database connections will degrade performance noticeably.
+
+## Software requirements (Docker Compose)
+
+For a Docker Compose deployment, you need a Linux or macOS machine with:
+
+| Dependency | Minimum version |
+|---|---|
+| Docker Compose | 2.26.0 |
+| `curl` | any recent version |
+| `jq` | any recent version |
+
+Both AMD64 and ARM64 architectures are supported.
+
+Validate your installed versions before proceeding:
+
+```bash
+docker compose version
+curl --version
+jq --version
+```
+
+## Software requirements (Kubernetes)
+
+For a Kubernetes deployment, you need:
+
+| Dependency | Minimum version |
+|---|---|
+| Kubernetes cluster (admin access) | — |
+| `kubectl` | 1.26.1 |
+| `helm` | 3.11.1 |
+
+Your cluster must have a **static egress IP address**. Provide this IP to your SV sponsor before deploying — it must be added to the network allowlist before your validator can connect.
+
+## Network requirements
+
+Regardless of deployment method, your validator must be able to make outbound connections to the Super Validator nodes. Specifically:
+
+- All traffic from your validator to the SV nodes must exit from the **single static egress IP** you registered with your SV sponsor.
+- You need one distinct static egress IP per network (DevNet, TestNet, MainNet).
+- Your validator must reach the SV Scan endpoints over HTTPS (port 443) and the SV sequencer endpoints over gRPC/TLS (port 443).
+
+<Warning>
+If your validator sends traffic from a different egress IP than the one you registered, SV nodes will reject the connection and your node will fail to sync with the network.
+</Warning>
+
+## Next steps
+
+Once your environment is ready, proceed to deploy your node:
+
+<CardGroup cols={2}>
+  <Card title="Deploy with Docker Compose" icon="docker" href="/global-synchronizer/deployment/docker-compose">
+    Deploy on a VM or local machine using Docker Compose.
+  </Card>
+  <Card title="Deploy on Kubernetes" icon="dharmachakra" href="/global-synchronizer/deployment/kubernetes">
+    Deploy on a Kubernetes cluster using Helm charts.
+  </Card>
+</CardGroup>

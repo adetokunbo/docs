@@ -1,0 +1,195 @@
+---
+title: "Choose Your Canton Learning Path"
+sidebarTitle: "Choose Path"
+description: "Find the fastest route to building on Canton based on your background — new to blockchain, Ethereum dev, or non-technical architect."
+---
+
+Whether you are new to distributed ledgers or migrating from another platform, your existing knowledge shapes the most efficient path into Canton development. This guide helps you identify where to start and what to prioritize so you spend time building rather than backtracking.
+
+## Quick assessment
+
+Pick the description that best fits your background:
+
+<AccordionGroup>
+
+<Accordion title="I'm new to blockchain development">
+
+**Recommended path:**
+
+1. [Five-Minute Overview](/introduction) — understand what Canton is and why it exists
+2. [Core Concepts](/core-concepts) — learn the fundamental vocabulary
+3. [Mental Models for Canton](/appdev/daml/dev-environment) — build intuition before writing code
+4. [Daml Smart Contracts](/appdev/daml/dev-environment) — set up your environment and start coding
+5. [Canton Quickstart](/appdev/quickstart) — run a full-stack app end-to-end
+
+**What to focus on:** Canton's privacy model is native, not bolted on. Before writing a single line of code, understand that every party sees only their slice of the ledger — there is no global state you can query.
+
+</Accordion>
+
+<Accordion title="I have Ethereum / Solidity experience">
+
+**Recommended path:**
+
+1. [Canton for Ethereum Developers](/appdev/choose-your-path) — map your Solidity knowledge to Daml
+2. [Privacy Model](/overview/privacy-model) — understand the most important architectural difference
+3. [Daml Smart Contracts](/appdev/daml/dev-environment) — learn Daml syntax and tooling
+4. [Canton Quickstart](/appdev/quickstart) — hands-on practice with a full-stack Canton app
+
+**Key differences to internalize:**
+
+| Ethereum / Solidity | Canton / Daml |
+|---------------------|---------------|
+| Contracts have addresses | Contracts have IDs that change on archive + create |
+| `msg.sender` check at runtime | `signatory` / `controller` declared at compile time |
+| All state is public by default | Data is private by default; you declare what to share |
+| Mutate contract state | Archive old contract, create new one |
+| Global mempool | Per-party validator; no global state |
+
+</Accordion>
+
+<Accordion title="I have experience with other blockchains (Solana, Cosmos, etc.)">
+
+**Recommended path:**
+
+1. [Five-Minute Overview](/introduction) — Canton's approach to privacy and consensus
+2. [Canton for Ethereum Developers](/appdev/choose-your-path) — concept mapping (still useful even without Ethereum experience)
+3. [Architecture Overview](/overview/architecture) — how participants, synchronizers, and validators interact
+4. [Daml Smart Contracts](/appdev/daml/dev-environment) — start coding
+
+**Key mental shift:** Canton has no global chain. Each validator node stores only the data relevant to the parties it hosts. The synchronizer provides ordering and finality guarantees without seeing contract contents.
+
+</Accordion>
+
+<Accordion title="I want to understand Canton without coding (architect / PM)">
+
+**Recommended path:**
+
+1. [Five-Minute Overview](/introduction)
+2. [The Problem Canton Solves](/overview/the-problem)
+3. [Canton's Solution](/overview/cantons-solution)
+4. [Use Cases](/overview/use-cases)
+5. [Architecture Overview](/overview/architecture)
+
+You do not need to write Daml to understand Canton's value proposition. The pages above cover the design principles, trust model, and real-world use cases at a non-technical level.
+
+</Accordion>
+
+</AccordionGroup>
+
+## Learning modules at a glance
+
+The developer documentation is organized into progressive modules. Each one builds on the previous.
+
+| Module | Focus | Prerequisites |
+|--------|-------|---------------|
+| **Module 1** | Understanding Canton — mental models, privacy, consensus | None |
+| **Module 2** | Canton for Ethereum developers — concept mapping | Ethereum / blockchain experience |
+| **Module 3** | Daml smart contracts — language, templates, choices, testing | Module 1 or 2 |
+| **Module 4** | Building applications — backend, frontend, JSON API | Module 3 |
+| **Module 5** | Testing and deployment — DevNet, TestNet, production | Module 4 |
+| **Module 6** | Smart contract upgrades | Modules 3–5 |
+| **Module 7** | Production best practices | Module 5 |
+
+<Tip>
+If you are in a hurry, start with the [Canton Quickstart](/appdev/quickstart). It gets a full-stack application running locally in under an hour and gives you concrete code to explore before studying the concepts.
+</Tip>
+
+## How your application fits together
+
+A Canton application has three layers. Understanding where each piece lives helps you plan your architecture before you write a line of code.
+
+```
+┌────────────────────────────────────┐
+│         Your Application           │
+│                                    │
+│  Frontend         Backend          │
+│  (React, Vue)     (TypeScript,     │
+│                    Java)           │
+│                   Smart Contracts  │
+│                   (Daml)           │
+└────────────┬───────────────────────┘
+             │
+┌────────────▼───────────────────────┐
+│     Canton Network Infrastructure  │
+│                                    │
+│  Validator Node   PQS              │
+│  (your party's    (SQL queries     │
+│   ledger state)    over your data) │
+│                                    │
+│  Synchronizer                      │
+│  (ordering and finality)           │
+└────────────────────────────────────┘
+```
+
+- **Daml smart contracts** define the business rules, data model, and authorization logic. They compile to `.dar` files and are uploaded to the ledger.
+- **Backend** services use the Ledger API (gRPC or JSON) to submit transactions and read contract data.
+- **PQS (Participant Query Store)** exposes a PostgreSQL-compatible SQL interface over your party's active contracts, making read queries easy.
+- **Validator node** stores your party's slice of the ledger and connects to the synchronizer.
+
+## Prerequisites
+
+Before you start, make sure you have the following:
+
+### Required
+
+- Programming experience in any language
+- Command-line familiarity
+- Git for version control
+
+### Helpful but not required
+
+- Functional programming concepts (Haskell, OCaml, F#, or similar) — Daml's syntax is Haskell-like
+- Docker — the Quickstart and local Canton Network run in containers
+- PostgreSQL — used when querying contract data through PQS
+
+### Development environment
+
+<CardGroup cols={2}>
+
+<Card title="Daml SDK" icon="download" href="/sdks/daml-sdk">
+  Install the SDK, which includes the Daml compiler, `dpm` package manager, and local sandbox.
+</Card>
+
+<Card title="VS Code Extension" icon="code" href="https://marketplace.visualstudio.com/items?itemName=DigitalAssetHoldingsLLC.daml">
+  Install the Daml VS Code extension for syntax highlighting, type checking, and inline script results.
+</Card>
+
+</CardGroup>
+
+## Start building
+
+Once you have picked your path, the fastest way to get a feel for Canton development is to run the Quickstart and explore the code while the demo is live.
+
+<CardGroup cols={3}>
+
+<Card title="Canton Quickstart" icon="rocket" href="/appdev/quickstart">
+  Install and run a full-stack Canton application locally in under an hour.
+</Card>
+
+<Card title="Daml Smart Contracts" icon="file-code" href="/appdev/daml/dev-environment">
+  Learn Daml from the ground up: templates, choices, authorization, and testing.
+</Card>
+
+<Card title="What's New" icon="newspaper" href="/appdev/whats-new">
+  See the latest Canton and Daml SDK release notes.
+</Card>
+
+</CardGroup>
+
+## Getting help
+
+<CardGroup cols={3}>
+
+<Card title="Community Slack" icon="slack" href="mailto:cf-global-synchronize-aaaapqznpatdmupdm5thaarsly@daholdings.slack.com">
+  Email a request to join the app developer Slack channel.
+</Card>
+
+<Card title="Forum" icon="comments" href="https://forum.canton.network/">
+  Ask technical questions and browse community discussions.
+</Card>
+
+<Card title="FAQ" icon="circle-question" href="/appdev/faq">
+  Common questions answered.
+</Card>
+
+</CardGroup>

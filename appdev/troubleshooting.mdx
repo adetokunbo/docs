@@ -1,0 +1,450 @@
+---
+title: "Troubleshooting Canton App Development Issues"
+sidebarTitle: "Troubleshooting"
+description: "Diagnose and resolve the most common Canton Network development issues, from compilation errors to transaction failures and operational problems."
+---
+
+When something goes wrong during Canton app development, this guide is your starting point. The sections below address issues by category—compilation, API connectivity, runtime errors, and operations—so you can get to a resolution without wading through unrelated content. For quick answers to one-off questions, see the [FAQ](/appdev/faq). For a full error code reference, see [Error Codes](/appdev/error-codes).
+
+<CardGroup cols={2}>
+
+<Card title="Daml Compilation Errors" icon="code" href="#daml-compilation-errors">
+  Type mismatches, missing imports, SCU violations, and recursion limit overflows.
+</Card>
+
+<Card title="API Connection Problems" icon="plug" href="#api-connection-problems">
+  Wrong ports, expired tokens, and sandbox timing issues.
+</Card>
+
+<Card title="Transaction Failures" icon="triangle-exclamation" href="#transaction-failures">
+  Authorization errors, contract contention, package vetting, and timeouts.
+</Card>
+
+<Card title="Validator Operations" icon="server" href="#validator-operations">
+  Traffic exhaustion, upgrade problems, and database performance.
+</Card>
+
+</CardGroup>
+
+---
+
+## Daml Compilation Errors
+
+### Type mismatch: ContractId vs. template type
+
+The Daml compiler enforces strict typing. A frequent mistake is passing a `ContractId` where the template payload is expected.
+
+```
+error:
+  Couldn't match expected type 'Asset' with actual type 'ContractId Asset'
+```
+
+**Fix:** use `fetch` to retrieve the contract payload from a `ContractId`:
+
+```haskell
+-- Wrong: passing the ContractId directly where Asset is expected
+let asset = assetCid
+
+-- Correct: fetch the payload first
+asset <- fetch assetCid
+```
+
+A related variant confuses `Party` with `Text`:
+
+```
+Couldn't match expected type 'Party' with actual type 'Text'
+```
+
+Use `getParty` in Daml Script to convert a `Text` to a `Party`, or pass the `Party` value directly rather than a string literal.
+
+---
+
+### Missing imports
+
+Daml does not auto-import modules. If the compiler reports an unknown type or function, you need an explicit import statement.
+
+```
+error: Not in scope: 'DA.Optional.fromSome'
+```
+
+**Fix:**
+
+```haskell
+import DA.Optional (fromSome)
+```
+
+---
+
+### SCU compatibility check failure
+
+When upgrading Daml packages, the Smart Contract Upgrade (SCU) compatibility checker rejects changes that break wire compatibility with previous versions.
+
+```
+error: Upgrade check failed: field 'amount' has changed type from 'Int' to 'Decimal'
+```
+
+SCU allows you to add optional fields with defaults. It does not allow you to remove fields, change field types, or reorder fields.
+
+**Fix:** add new optional fields instead of modifying existing ones:
+
+```haskell
+-- Old version
+template Invoice
+  with
+    amount : Int
+    payer  : Party
+    payee  : Party
+  where
+    signatory payer, payee
+
+-- New SCU-compatible version: add optional field, never change existing ones
+template Invoice
+  with
+    amount   : Int
+    payer    : Party
+    payee    : Party
+    currency : Optional Text   -- new optional field with a default
+  where
+    signatory payer, payee
+```
+
+If you need a fundamentally different structure, create a new template and migrate contracts explicitly.
+
+<Warning>
+Daml exceptions are deprecated. If you see compiler warnings about exception usage, refactor to `Either`, `Optional`, or explicit error contract patterns instead.
+</Warning>
+
+---
+
+### Recursion limit overflow
+
+This error typically appears when uploading a DAR to a ledger or running a script through the sandbox.
+
+```
+Recursion limit overflow in module '<pkgid>:<modulename>'
+```
+
+It can also surface on upload as:
+
+```json
+{"code":"DAR_PARSE_ERROR", "cause": "Failed to parse the dar file content."}
+```
+
+**Common causes:**
+
+- A Daml Script with more than roughly 250 `do`-block binds. Each `<-` bind and `let` introduce recursion layers in the serialized representation.
+- A datatype with more than 160 fields and a `deriving` clause.
+
+**Fix for long scripts:** extract repeated logic into helper functions, then call them from the main script:
+
+```haskell
+-- Before: 300+ binds in one function → overflows
+myScript : Party -> ContractId MyTemplate -> Script ()
+myScript party cid = do
+  result1 <- party `submit` exerciseCmd cid ChoiceA
+  result2 <- party `submit` exerciseCmd cid ChoiceB
+  result3 <- party `submit` exerciseCmd cid ChoiceC
+  -- ... repeated 100 times
+
+-- After: helper reduces 3 binds to 1 per iteration
+helper : Party -> ContractId MyTemplate -> Script ()
+helper party cid = do
+  party `submit` exerciseCmd cid ChoiceA
+  party `submit` exerciseCmd cid ChoiceB
+  party `submit` exerciseCmd cid ChoiceC
+
+myScript : Party -> ContractId MyTemplate -> Script ()
+myScript party cid = do
+  helper party cid
+  helper party cid
+  -- ... 100 calls instead of 300 binds
+```
+
+**Fix for large datatypes:** split the type into smaller structs and compose them:
+
+```haskell
+-- Before: 300-field type with deriving Show → overflows
+data MyData = MyData
+  { field1A : Text, field1B : Text, field1C : Text
+  -- ... 297 more fields
+  } deriving Show
+
+-- After: nested helper types keep individual Show instances small
+data FieldGroup = FieldGroup
+  { a : Text, b : Text, c : Text }
+  deriving Show
+
+data MyData = MyData
+  { group1 : FieldGroup
+  , group2 : FieldGroup
+  -- ... 98 more FieldGroup fields
+  } deriving Show
+```
+
+---
+
+## API Connection Problems
+
+### Wrong port
+
+Each Canton component listens on a different port. `Connection refused` almost always means you're targeting the wrong one.
+
+| Component | Protocol | Default port |
+|-----------|----------|--------------|
+| Ledger API | gRPC | 5001 |
+| JSON API | HTTP | 7575 |
+| Admin API | gRPC/HTTP | 5002 |
+| Participant health | HTTP | 5003 |
+
+Check which ports are actually exposed in your environment:
+
+```bash
+docker ps --format "table {{.Names}}\t{{.Ports}}"
+```
+
+---
+
+### Authentication token issues
+
+If the Ledger API returns `UNAUTHENTICATED`, your JWT token may be expired, have the wrong audience, or lack the required scope.
+
+```
+UNAUTHENTICATED: Could not verify JWT token: token is expired
+```
+
+**Checklist:**
+- Token includes the `daml_ledger_api` scope.
+- Token audience matches the `LEDGER_API_AUTH_AUDIENCE` value in your config.
+- Token has not expired—check the `exp` claim.
+
+Decode your token to inspect claims:
+
+```bash
+echo "$TOKEN" | cut -d'.' -f2 | base64 -d 2>/dev/null | jq .
+```
+
+---
+
+### Sandbox not ready yet
+
+After running `dpm sandbox`, the process takes a few seconds to initialize. If your application connects immediately, it fails with:
+
+```
+UNAVAILABLE: io exception - Connection refused
+```
+
+Wait for the health endpoint to confirm the sandbox is serving before sending requests:
+
+```bash
+until curl -s http://localhost:5003/health | grep -q "SERVING"; do
+  sleep 1
+done
+```
+
+---
+
+## Transaction Failures
+
+### Authorization error
+
+The most common transaction rejection is an authorization failure. Canton rejects a command when the submitting party is not listed as a signatory or controller for the relevant choice.
+
+```
+INVALID_ARGUMENT: Interpretation error:
+  ... requires authorizers Party('Alice'), but only Party('Bob') were given
+```
+
+**Fix:** make sure the party submitting the command is a `signatory` or `controller` in the relevant Daml template. If a different party must act on another's behalf, use a delegation pattern—the authorized party creates a contract that grants exercise rights to the delegated party.
+
+---
+
+### Contract contention (ABORTED)
+
+When two transactions try to exercise a consuming choice on the same contract at the same time, Canton accepts one and rejects the other:
+
+```
+ABORTED: Interpretation error: ... contract not active
+```
+
+This is expected behavior in Canton's UTXO-based model. Choose a resolution strategy based on your workflow:
+
+- **Retry with backoff** when the operation is idempotent:
+
+  ```typescript
+  async function submitWithRetry(command: Command, maxRetries = 5) {
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        return await ledgerClient.submit(command);
+      } catch (error) {
+        if (error.code === "ABORTED" && attempt < maxRetries - 1) {
+          await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 100));
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+  ```
+
+- **Redesign the workflow** to split high-contention contracts into independent shards.
+- **Sequence operations** on the client side when strict ordering matters.
+
+---
+
+### Package not found (DAR not uploaded)
+
+If your transaction references a package the validator does not know about, you see:
+
+```
+NOT_FOUND: PACKAGE_NOT_FOUND - Could not find package <package-id>
+```
+
+Upload your DAR before submitting transactions.
+
+**Via the Admin API:**
+
+```bash
+curl -X POST http://localhost:5002/v2/packages \
+  -F "dar=@.build/your-package.dar"
+```
+
+Verify the package is visible:
+
+```bash
+curl http://localhost:5002/v2/packages | jq '.package_ids | length'
+```
+
+<Note>
+For the cn-quickstart, run `make setup` then `make build` before `make start`. The build step compiles your Daml code and uploads the DARs automatically.
+</Note>
+
+---
+
+### Transaction timeout (MEDIATOR_SAYS_TX_TIMED_OUT)
+
+The mediator did not receive enough confirmations within the timeout period. Check the `unresponsiveParties` field in the error to identify which party failed to respond, then verify:
+
+1. The identified party's validator is running and connected.
+2. That party has sufficient Canton Coin for traffic.
+
+Top up Canton Coin if needed:
+
+```bash
+curl -X POST "http://localhost/api/validator/v0/admin/traffic/purchase" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+---
+
+### Modeling error: "is not authorized to commit an update"
+
+This error occurs when a contract forces another party into an obligation without their consent—a violation of the Daml authorization model.
+
+**Fix:** use the "propose and accept" pattern. The proposing party creates an offer contract, and the accepting party exercises a choice to accept it. Each party freely enters the agreement through their own action.
+
+---
+
+### Modeling error: "Argument is not of serializable type"
+
+This occurs when you use a function as a template parameter. Template fields must be serializable—functions are not.
+
+```
+[Type checker] Argument expands to non-serializable type Party -> Party.
+```
+
+**Fix:** replace function-valued fields with the concrete values those functions would compute, or use a data structure instead.
+
+---
+
+## Validator Operations
+
+### Database performance degradation (503 errors)
+
+Persistent 503 errors under normal load usually indicate database queue saturation:
+
+```bash
+grep "DB_STORAGE_DEGRADATION" participant.log
+grep "queued tasks = 2000" participant.log
+```
+
+**Remedies (in order of impact):**
+
+1. Enable participant pruning to reduce ACS size:
+   ```yaml
+   participantPruningSchedule:
+     cron: "0 */10 * * * ?"
+     maxDuration: 30m
+     retention: 90d
+   ```
+2. Upgrade your database storage class (for example, from gp2 to gp3 on AWS).
+3. Increase database IOPS and memory.
+4. Use PQS for read workloads to relieve pressure on the main participant database.
+
+---
+
+### Validator showing stale version after Helm upgrade
+
+The `--reuse-values` flag causes Helm to carry forward old image tags from the previous release values.
+
+**Fix:** upgrade without `--reuse-values`:
+
+```bash
+helm upgrade validator splice-validator/splice-validator \
+  --version <target-version> \
+  -f validator-values.yaml \
+  --namespace validator
+```
+
+Confirm the image tag updated:
+
+```bash
+kubectl -n validator get deploy validator-app \
+  -o "jsonpath={.spec.template.spec.containers[0].image}"
+```
+
+---
+
+### Wallet balance shows 0 after upgrade
+
+A zero balance immediately after a protocol upgrade is almost always a sync lag, not data loss. The validator needs to replay historical events to compute correct balances.
+
+<Steps>
+  <Step title="Wait">
+    Allow several hours for the validator to fully resync after a major protocol upgrade before concluding that data is missing.
+  </Step>
+  <Step title="Check for errors">
+    ```bash
+    grep "503\|UNAVAILABLE" logs-validator.log
+    ```
+  </Step>
+  <Step title="Verify all components are healthy">
+    Confirm all pods are in `Running` state and health endpoints return 200.
+  </Step>
+  <Step title="Escalate if needed">
+    If the balance is still zero after 24 hours, contact support with your logs and validator ID.
+  </Step>
+</Steps>
+
+---
+
+## Getting Help
+
+If the sections above don't resolve your issue:
+
+<CardGroup cols={2}>
+
+<Card title="FAQ" icon="circle-question" href="/appdev/faq">
+  Short answers to the most common Canton development and operation questions.
+</Card>
+
+<Card title="Error Code Reference" icon="circle-exclamation" href="/appdev/error-codes">
+  Detailed cause-and-fix entries for every major Daml and Canton error code.
+</Card>
+
+</CardGroup>
+
+For community help, post in the `#gsf-global-synchronizer-appdev` Slack channel or at [forum.canton.network](https://forum.canton.network/) with your error message, redacted logs, and environment details (validator ID, network, SDK and Splice version).
+
+For direct support:
+- **Best-effort:** [da-support@digitalasset.com](mailto:da-support@digitalasset.com)
+- **Enterprise SLA:** [support@digitalasset.com](mailto:support@digitalasset.com)

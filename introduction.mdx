@@ -1,0 +1,66 @@
+---
+title: "Introduction to Canton Network"
+sidebarTitle: "Introduction"
+description: "Canton Network is a privacy-first blockchain for multi-party workflows, regulated assets, and confidential business processes."
+---
+
+Canton Network is a public layer-1 blockchain built around a single core idea: parties should see only the data they are entitled to see. Where traditional blockchains achieve integrity by making every transaction visible to every node, Canton achieves it by sharing each transaction only with the parties that are directly involved. The result is a platform where regulated finance, cross-organization workflows, and confidential agreements are all practical — without sacrificing the trust guarantees that make blockchain valuable in the first place.
+
+## What makes Canton different
+
+Most blockchains force a trade-off: you can have integrity (everyone verifies everything) or you can have privacy (nobody sees anything), but not both at once. Canton resolves that tension through **sub-transaction privacy** — each participant sees only their portion of a transaction, yet the entire transaction still commits atomically. A synchronizer coordinates ordering without ever seeing transaction content. Validators store only the contracts relevant to the parties they host.
+
+<CardGroup cols={2}>
+  <Card title="Sub-transaction privacy" icon="lock">
+    Transactions are decomposed into views. Each party receives only the views they are entitled to — not the full transaction tree.
+  </Card>
+  <Card title="Synchronizers, not global replication" icon="arrow-right-arrow-left">
+    Synchronizers order and route encrypted messages. They never store or decrypt transaction content.
+  </Card>
+  <Card title="Daml smart contracts" icon="code">
+    Daml is a purpose-built language that declares who can see a contract and who can act on it — privacy is part of the code, not a bolt-on feature.
+  </Card>
+  <Card title="Horizontal scalability" icon="chart-line">
+    Because state is partitioned per party rather than globally replicated, adding validator nodes expands capacity without adding global overhead.
+  </Card>
+</CardGroup>
+
+## Key components
+
+Canton Network is composed of a small set of well-defined components that work together.
+
+| Component | Role |
+|-----------|------|
+| **Global Synchronizer** | Public coordination layer operated by Super Validators; orders transactions without seeing their content |
+| **Validators** | Participant nodes that host parties, store their contracts, and expose the Ledger API |
+| **Canton Coin (CC)** | Native utility token used for transaction fees (traffic) and validator rewards |
+| **Daml templates** | Smart contracts that encode business logic, authorization rules, and privacy boundaries |
+
+## Who Canton is for
+
+Canton launched in May 2023 with backing from major financial institutions across banking, market infrastructure, and trading. Its architecture is particularly well suited for:
+
+- **Regulated finance** — securities tokenization, delivery-vs-payment settlement, syndicated loans
+- **Cross-organization workflows** — supply chain, trade finance, consortium applications
+- **Confidential multi-party agreements** — where parties need shared truth but not shared visibility
+
+<Note>
+  Canton is not optimized for fully public, transparent applications where global visibility is the point, or for applications that require native EVM interoperability.
+</Note>
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="The problem Canton solves" icon="triangle-exclamation" href="/overview/the-problem">
+    Understand why existing blockchains fall short for private, multi-party workflows.
+  </Card>
+  <Card title="Canton's solution" icon="lightbulb" href="/overview/cantons-solution">
+    See how sub-transaction privacy, stakeholder consensus, and synchronization without visibility work together.
+  </Card>
+  <Card title="Core concepts" icon="book" href="/core-concepts">
+    Learn about parties, validators, synchronizers, and Daml templates.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install the Daml SDK and run your first Canton application in 15 minutes.
+  </Card>
+</CardGroup>

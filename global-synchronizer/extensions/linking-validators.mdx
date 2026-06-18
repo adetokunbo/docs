@@ -1,0 +1,199 @@
+---
+title: "Linking Validators to Multiple Synchronizers"
+sidebarTitle: "Linking Validators"
+description: "Connect a single Canton validator to the Global Synchronizer and one or more private synchronizers, and manage contracts across all connections."
+---
+
+Canton validators can connect to multiple synchronizers at the same time. This is the foundation of hybrid deployments: your validator participates in the Global Synchronizer for network-wide interoperability and Canton Coin, while also maintaining connections to private synchronizers for specialized workflows. Each synchronizer connection is independent, and you manage them at runtime through the Canton Console, Admin API, or Helm values.
+
+## How multi-synchronizer connections work
+
+Your validator keeps a separate communication channel to each synchronizer's sequencer. Contracts are assigned to a specific synchronizer at creation time — the synchronizer where the creating transaction executes. To move a contract to a different synchronizer, you use the unassignment/reassignment protocol described below.
+
+When a transaction involves contracts on different synchronizers, Canton automatically synchronizes the transaction across both. This works correctly but adds latency compared to transactions where all involved contracts live on the same synchronizer.
+
+## Adding a synchronizer connection
+
+### Via Canton Console
+
+If your validator is already running and connected to the Global Synchronizer, you can add a private synchronizer connection without restarting:
+
+```scala
+// Connect to an additional private synchronizer
+participant.synchronizers.connect(
+  synchronizerAlias = "private-sync",
+  sequencerUrl = "https://sequencer.private-sync.example.com"
+)
+```
+
+The `synchronizerAlias` is a local label you choose. It does not need to match any network-level name — it is only used in your local configuration and console commands.
+
+Verify the new connection appears alongside your existing ones:
+
+```scala
+// List all connected synchronizers and their status
+participant.synchronizers.list_connected()
+```
+
+This returns each synchronizer with its alias, synchronizer ID, and connection status.
+
+### Via the Admin API
+
+You can register a new synchronizer connection through the Admin API's gRPC interface using the `SynchronizerConnectivityService.ConnectSynchronizer` RPC. The request takes a synchronizer alias and a `SynchronizerConnectionConfig` that includes the sequencer endpoint URL and any TLS settings.
+
+### Via Helm values
+
+For validators deployed with Helm, declare additional synchronizer connections in your values file. Canton establishes these connections automatically on startup, so they do not require manual intervention after a pod restart:
+
+```yaml
+participant:
+  additionalSynchronizerConnections:
+    - alias: "private-sync"
+      sequencerConnection: "https://sequencer.private-sync.example.com"
+    - alias: "consortium-sync"
+      sequencerConnection: "https://sequencer.consortium.example.com"
+```
+
+## Connecting to decentralized sequencers (BFT)
+
+If your private synchronizer runs multiple sequencer nodes for resilience, connect using the `connect_bft` command. This lets you set a trust threshold so that messages are only accepted when a minimum number of sequencers agree:
+
+```scala
+// Define URLs for each sequencer node
+val seq1 = "http://sequencer1.private-sync.example.com:30143"
+val seq2 = "http://sequencer2.private-sync.example.com:30145"
+val seq3 = "https://sequencer3.private-sync.example.com:30147"
+
+// Connect with a trust threshold of 2 out of 3 sequencers
+participant.synchronizers.connect_bft(
+  synchronizerAlias = "private-sync-bft",
+  sequencerUrls = Seq(seq1, seq2, seq3),
+  sequencerTrustThreshold = 2
+)
+```
+
+<Tip>
+  Setting the trust threshold to 2 out of 3 sequencers means your validator tolerates one sequencer going offline without losing connectivity. Raise the liveness margin if you want the validator to read from more than the minimum number of sequencers needed for confirmation.
+</Tip>
+
+## Managing existing connections
+
+### List registered connections
+
+```scala
+// Show all registered synchronizer connections, including disconnected ones
+participant.synchronizers.list_registered()
+```
+
+### Disconnect from a synchronizer
+
+You can disconnect from a synchronizer without losing your contract data:
+
+```scala
+// Disconnect — contracts remain in local store but cannot be transacted
+participant.synchronizers.disconnect("private-sync")
+```
+
+Contracts assigned to that synchronizer remain in your local store with their synchronizer assignment intact. They cannot participate in transactions until you reconnect. Disconnecting does not reassign or delete contracts.
+
+### Reconnect to a synchronizer
+
+```scala
+// Reconnect to a specific synchronizer
+participant.synchronizers.reconnect("private-sync")
+
+// Reconnect all synchronizers not configured as manual-connect
+participant.synchronizers.reconnect_all()
+```
+
+After reconnecting, your validator resumes receiving updates and can transact on contracts assigned to that synchronizer.
+
+## Contract assignment and reassignment
+
+### Assigning contracts at creation
+
+When you submit a transaction that creates a contract, it is assigned to the synchronizer your validator uses for that submission. You control this by selecting the appropriate synchronizer connection when submitting the command.
+
+### Moving a contract between synchronizers
+
+Use unassignment followed by reassignment to move a contract from one synchronizer to another:
+
+```scala
+// Step 1: Unassign the contract from the source synchronizer
+participant.repair.unassign(
+  contractId = "00a3f...",
+  sourceSynchronizer = "private-sync"
+)
+
+// Step 2: Reassign it to the target synchronizer
+participant.repair.assign(
+  contractId = "00a3f...",
+  targetSynchronizer = "global-synchronizer"
+)
+```
+
+<Warning>
+  The contract is unavailable between unassignment and reassignment. Both synchronizers must be connected to your validator, and all stakeholders of the contract must have their validators connected to the target synchronizer before you initiate the reassignment.
+</Warning>
+
+### Setting synchronizer priority
+
+When your validator is connected to multiple synchronizers, Canton routes new transactions to the synchronizer with the highest configured priority. Set priorities explicitly to get predictable routing behavior:
+
+```scala
+// Set a higher priority for the private synchronizer to prefer it for new transactions
+participant.synchronizers.modify(
+  synchronizerAlias = "private-sync",
+  priority = 10
+)
+
+// Global Synchronizer at lower priority — used when private-sync is unavailable
+// or when contracts require it
+participant.synchronizers.modify(
+  synchronizerAlias = "global-synchronizer",
+  priority = 5
+)
+```
+
+## Choosing the right synchronizer for a contract
+
+Consider these factors when deciding where to assign a contract:
+
+| Factor | Guidance |
+|---|---|
+| **Who are the stakeholders?** | All validators hosting the contract's stakeholder parties must be connected to the contract's synchronizer. Use the Global Synchronizer for contracts involving parties whose validators you do not control. |
+| **Transaction frequency** | High-frequency bilateral workflows run more efficiently on a private synchronizer where you control capacity and avoid traffic fees. |
+| **Settlement needs** | If the contract will eventually interact with Canton Coin or Global Synchronizer contracts, plan for a reassignment step at settlement time. |
+| **Privacy requirements** | Contracts on a private synchronizer are processed exclusively by infrastructure you control. On the Global Synchronizer, the sequencer and mediator are operated by Super Validators. |
+
+## Troubleshooting connection issues
+
+<Accordion title="Connection refused or timeout when connecting">
+  - Verify the sequencer URL is correct and reachable from your validator's network.
+  - Check that TLS certificates are valid and trusted by your validator's JVM trust store.
+  - Confirm that firewall or network policy rules allow outbound connections from your validator to the sequencer port.
+  - If the sequencer uses self-signed certificates, provide the custom root certificate in the connection config.
+</Accordion>
+
+<Accordion title="Synchronizer not listed after connect command">
+  - Check the validator logs for connection errors immediately after the `connect` call.
+  - Verify the synchronizer is initialized and its sequencer is healthy (contact the synchronizer operator).
+  - Confirm your validator's identity is authorized to connect to the target synchronizer — the operator may need to add your participant ID to the allowlist.
+</Accordion>
+
+<Accordion title="Contract reassignment fails">
+  - Confirm your validator is connected to both the source and target synchronizers and shows them as active in `list_connected()`.
+  - Verify that all contract stakeholders have their validators connected to the target synchronizer.
+  - Check that no other transaction is currently exercising the contract — reassignment requires an exclusive lock on the contract.
+</Accordion>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Hybrid Pattern" icon="shuffle" href="/global-synchronizer/extensions/hybrid-pattern">
+    Design patterns for combining private and Global Synchronizers in production workflows.
+  </Card>
+  <Card title="Canton Console Overview" icon="terminal" href="/global-synchronizer/console/overview">
+    Access the Canton Console to run the commands shown on this page.
+  </Card>
+</CardGroup>

@@ -1,0 +1,159 @@
+---
+title: "Canton Trust Model"
+sidebarTitle: "Trust Model"
+description: "Who you trust in Canton Network, what you trust them for, and how to reduce trust requirements through architecture choices."
+---
+
+Canton's trust model is fundamentally different from traditional blockchains. Rather than requiring you to trust a majority of all network participants, Canton lets you place trust selectively — you choose who to trust for each specific purpose. This page breaks down the five trust domains and what each one means for your applications.
+
+## The core question
+
+In any distributed system, the right question is: **who do you need to trust, and for what specifically?**
+
+Canton decomposes this into distinct trust domains with different participants and different assumptions. You can strengthen your position in each domain independently.
+
+## Five trust domains
+
+### 1. Your validator
+
+Your validator is your primary trust relationship in Canton. You trust your validator to:
+
+- Store your contract data securely and make it available when you need it
+- Provide access to the Ledger API and process your transactions
+- Not reveal your data to unauthorized parties
+- Correctly participate in consensus on behalf of your parties
+- Handle your signing keys securely (if you use local parties)
+
+You do **not** need to trust your validator to sign your transactions correctly if you use external parties — you hold your own keys and approve each transaction yourself.
+
+**Mitigations:**
+- Run your own validator for full data sovereignty
+- Choose a reputable validator operator with clear contractual obligations
+- Use external party keys so the validator cannot act without your signature
+- Implement KMS or HSM solutions to secure cryptographic material
+
+### 2. Contract counterparties
+
+You trust your counterparties to:
+
+- Honestly validate transactions they are stakeholders in, so that transactions can be finalized
+- Not leak your private data that they are entitled to see through the contract model
+
+You do **not** need to trust counterparties for ledger integrity. As long as your validator is honest, counterparties cannot finalize invalid transactions involving you.
+
+**Mitigations:**
+- Daml authorization rules limit exactly what any party can do — you enforce this in code
+- Share privacy-sensitive data only with counterparties you trust
+- Use multi-signature patterns for critical operations
+- Audit trails are cryptographically signed and cannot be forged
+
+### 3. Synchronizer operators
+
+You trust the synchronizer to:
+
+- Deliver messages in a consistent order to all validators
+- Not censor your transactions indefinitely
+- Maintain availability
+- Correctly aggregate confirmation verdicts
+- For private synchronizers: keep transaction metadata private
+
+You do **not** need to trust the synchronizer for privacy — it cannot read your transaction content because it is encrypted. You do not need to trust it for authorization — it cannot forge messages because they are signed. You do not need to trust it for correctness — it cannot approve invalid transactions because stakeholders validate independently.
+
+**Mitigations:**
+- Use a BFT synchronizer with multiple independent operators
+- Connect to multiple synchronizers to reduce single-point-of-failure risk
+- Run your own synchronizer for consortium deployments
+
+### 4. Application providers
+
+You trust your application provider to:
+
+- Actually submit transactions on your behalf without censoring
+- Correctly implement secure smart contract logic
+- Correctly implement off-ledger business logic
+- Protect your credentials and session if using web-style authentication
+
+**Mitigations:**
+- On-ledger authorization (Daml) enforces rules even if the application is compromised
+- Use external party signing so you must explicitly approve every transaction
+- Use open-source and audited applications where possible
+- Operate your own validator to prepare and submit transactions directly
+
+### 5. Network governance
+
+You trust the governance process to:
+
+- Upgrade the protocol in ways that do not break your applications and contracts
+- Set network parameters and traffic costs fairly
+- Handle disputes appropriately
+
+**Mitigations:**
+- Canton Network uses a transparent CIP process for all governance changes
+- You can exit to a different synchronizer if governance decisions are unacceptable
+- Design contracts with upgrade paths in mind
+
+## Trust at a glance
+
+| Domain | What they can do | What they cannot do |
+|--------|------------------|---------------------|
+| **Your validator** | Read all your data; block your access | Forge transactions with external-party keys |
+| **Counterparties** | See contracts they are party to | Finalize invalid transactions involving you |
+| **Synchronizer** | Delay messages temporarily | Read, modify, or forge transaction content |
+| **Application provider** | Depends on architecture | Constrained by on-ledger Daml authorization |
+| **Governance** | Change protocol rules and fees | Act without transparent CIP process |
+
+## Decentralization options
+
+Canton gives you a spectrum of decentralization at each layer. You choose the level that fits your risk tolerance.
+
+### Validator level
+
+| Configuration | Trust distribution |
+|---------------|-------------------|
+| Single validator (sole operator) | Full trust in one entity |
+| Multi-hosted party | Trust distributed across multiple validators |
+| Self-hosted validator | Trust in your own organization only |
+
+### Synchronizer level
+
+| Configuration | Trust distribution |
+|---------------|-------------------|
+| Single-operator synchronizer | Full trust in one entity |
+| BFT sequencer | Trust distributed; system functions if 2/3 of nodes are honest |
+| Multiple synchronizers | No single point of failure |
+
+### Global Synchronizer
+
+The Global Synchronizer provides the highest level of decentralization available on Canton Network:
+
+- Multiple independent Super Validators run sequencer and mediator nodes
+- BFT consensus tolerates Byzantine failures up to a defined threshold
+- A transparent CIP process governs all protocol changes
+- No single institution controls the network
+
+## How Canton compares to traditional blockchains
+
+| Aspect | Traditional blockchain | Canton |
+|--------|----------------------|--------|
+| **Who validates** | All nodes verify all transactions | Only stakeholders verify their transactions |
+| **Who sees data** | Everyone | Only entitled parties |
+| **Where trust lives** | In the majority of all validators | Primarily in your own validator |
+| **Synchronizer access to data** | Full visibility | Encrypted only |
+| **Governance scope** | Network-wide | Per-synchronizer plus network-level |
+
+## Related topics
+
+<CardGroup cols={2}>
+  <Card title="Architecture" icon="diagram-project" href="/overview/architecture">
+    Component responsibilities and how they interact.
+  </Card>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    What each party can and cannot see.
+  </Card>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    How decentralized trust works on the public network.
+  </Card>
+  <Card title="Governance" icon="scale-balanced" href="/overview/governance">
+    CIPs, Super Validators, and the Canton Foundation.
+  </Card>
+</CardGroup>

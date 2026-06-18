@@ -1,0 +1,216 @@
+---
+title: "Canton Console Overview: Access and Navigation"
+sidebarTitle: "Console Overview"
+description: "Learn what the Canton Console is, when to use it, and how to access it for participant, sequencer, and mediator nodes in Canton Network."
+---
+
+The Canton Console is an interactive Scala REPL that gives you direct administrative access to your Canton nodes — participant, sequencer, and mediator. You use it for debugging, disaster recovery, topology inspection, and ad-hoc administrative operations that go beyond what the standard validator UI exposes. When you open the console, you see this banner:
+
+```text
+      _____            _
+     / ____|          | |
+    | |     __ _ _ __ | |_ ___  _ __
+    | |    / _` | '_ \| __/ _ \| '_ \
+    | |___| (_| | | | | || (_) | | | |
+     \_____\__,_|_| |_|\__\___/|_| |_|
+
+     Welcome to Canton!
+```
+
+Every command you type is valid Scala. You can bind variables, write loops, define functions, and chain operations — making the console equally useful for one-off investigations and for running repeatable automation scripts.
+
+<Note>
+  The Canton Console provides low-level access to your node's administrative APIs. Some operations are irreversible. Use it with care in production environments, and prefer scripted, reviewed `.canton` files over ad-hoc interactive commands when making changes to running nodes.
+</Note>
+
+## What you can do with the console
+
+<CardGroup cols={2}>
+  <Card title="Health and Diagnostics" icon="stethoscope">
+    Check node health, query synchronizer connection status, and ping counterparties to verify end-to-end connectivity.
+  </Card>
+  <Card title="Topology Inspection" icon="diagram-project">
+    Inspect party-to-participant mappings, package vetting state, namespace delegations, and synchronizer parameters.
+  </Card>
+  <Card title="Package and DAR Management" icon="box-archive">
+    Upload DAR files, list installed packages, and vet packages for use on connected synchronizers.
+  </Card>
+  <Card title="Repair Operations" icon="wrench">
+    Perform ACS imports and exports, contract reassignment, and other repair operations during disaster recovery.
+  </Card>
+</CardGroup>
+
+## Prerequisites
+
+Before opening a console session, ensure you have:
+
+- Direct network access to your Canton node's admin API port
+- A valid authentication token (for participant nodes)
+- The Canton binary or Docker image matching your deployed node version
+
+## Participant console access
+
+<Steps>
+  <Step title="Obtain an authentication token">
+    Generate a JWT token as described in the [Canton authentication documentation](/global-synchronizer/operations/security). The token must be valid for the participant's admin API.
+  </Step>
+  <Step title="Verify port access">
+    Confirm you can reach the participant's admin ports. The participant exposes two ports you need: `5001` (admin API) and `5002` (ledger API).
+  </Step>
+  <Step title="Create a console.conf file">
+    Create a local file named `console.conf` with the following content, replacing the address, ports, and token with your actual values:
+
+    ```hocon
+    canton {
+      remote-participants {
+        participant {
+          ledger-api {
+            address = "localhost"
+            port = 5001
+          }
+          admin-api {
+            address = "localhost"
+            port = 5002
+          }
+          token = "YOUR_JWT_TOKEN_HERE"
+        }
+      }
+      features.enable-preview-commands = yes
+      features.enable-testing-commands = yes
+      features.enable-repair-commands = yes
+    }
+    ```
+  </Step>
+  <Step title="Start the console with Docker">
+    Run the Canton Docker image, mounting your config file and using host networking so the container can reach your node:
+
+    ```bash
+    # Replace X.Y.Z with your network's Canton version
+    docker run -it --rm \
+      --network host \
+      -v $(pwd)/console.conf:/app/app.conf \
+      ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:X.Y.Z \
+      --console
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  If your participant runs inside a Docker Compose stack (the default `splice-validator` network), use `--network splice-validator` instead of `--network host`, and set the address in `console.conf` to the participant container name rather than `localhost`.
+</Warning>
+
+## Sequencer console access
+
+<Steps>
+  <Step title="Verify port access">
+    Confirm you can reach the sequencer's ports: `5008` (public API) and `5009` (admin API).
+  </Step>
+  <Step title="Create a console.conf file">
+    ```hocon
+    canton {
+      remote-sequencers {
+        sequencer {
+          public-api {
+            port = 5008
+            address = localhost
+          }
+          admin-api {
+            port = 5009
+            address = localhost
+          }
+        }
+      }
+      features.enable-preview-commands = yes
+      features.enable-testing-commands = yes
+      features.enable-repair-commands = yes
+    }
+    ```
+  </Step>
+  <Step title="Start the console with Docker">
+    ```bash
+    docker run -it --rm \
+      --network host \
+      -v $(pwd)/console.conf:/app/app.conf \
+      ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:X.Y.Z \
+      --console
+    ```
+  </Step>
+</Steps>
+
+## Mediator console access
+
+<Steps>
+  <Step title="Verify port access">
+    Confirm you can reach the mediator's admin API port: `5007`.
+  </Step>
+  <Step title="Create a console.conf file">
+    ```hocon
+    canton {
+      remote-mediators {
+        mediator {
+          admin-api {
+            port = 5007
+            address = localhost
+          }
+        }
+      }
+      features.enable-preview-commands = yes
+      features.enable-testing-commands = yes
+      features.enable-repair-commands = yes
+    }
+    ```
+  </Step>
+  <Step title="Start the console with Docker">
+    ```bash
+    docker run -it --rm \
+      --network host \
+      -v $(pwd)/console.conf:/app/app.conf \
+      ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:X.Y.Z \
+      --console
+    ```
+  </Step>
+</Steps>
+
+## Console access in a Kubernetes cluster
+
+When your nodes run in Kubernetes, you can open a console session from inside the cluster using a debug pod. This avoids the need to expose admin ports externally.
+
+```bash
+# Create a debug pod running the correct Canton version (replace POD_NAME and X.Y.Z)
+kubectl debug -it POD_NAME \
+  --image=ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:X.Y.Z \
+  --target=canton
+```
+
+Once inside the debug pod, install a text editor, create your `console.conf` pointing to the node's in-cluster service address, and then start the console:
+
+```bash
+# Inside the debug pod
+/app/bin/canton --config /app/console.conf --console
+```
+
+## Node variable bindings
+
+When the console starts, it reads your configuration file and automatically binds a Scala variable for each configured node. If your config defines a remote participant named `participant`, the console makes it available as the variable `participant`. You can call commands directly on it:
+
+```scala
+// Check participant health — no setup needed, 'participant' is bound automatically
+participant.health.status
+
+// List all connected synchronizers
+participant.synchronizers.list_connected()
+
+// Get the participant's node ID
+participant.id
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Essential Commands" icon="list" href="/global-synchronizer/console/essential-commands">
+    Reference for the most commonly used Canton Console commands, organized by task.
+  </Card>
+  <Card title="Scripting the Console" icon="code" href="/global-synchronizer/console/scripting">
+    Write `.canton` script files to automate operator tasks and run them unattended.
+  </Card>
+</CardGroup>

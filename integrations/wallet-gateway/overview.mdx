@@ -1,0 +1,125 @@
+---
+title: "Wallet Gateway Overview"
+sidebarTitle: "Overview"
+description: "The Wallet Gateway is a server-side bridge that connects Canton dApps to validator nodes, handling auth, signing, and the CIP-103 dApp API."
+---
+
+The Canton Wallet Gateway is a self-hosted server application that sits between browser-based dApps and Canton validator nodes. It implements the [CIP-103](https://github.com/canton-foundation/cips/blob/main/cip-0103/cip-0103.md) dApp API over HTTP and Server-Sent Events, handles OAuth authentication, and manages wallets (parties) and their associated signing keys. When a user connects their wallet through the [dApp SDK](/integrations/dapp-sdk/overview), the Gateway is the component that handles the secure communication with the ledger on their behalf.
+
+## Architecture
+
+```
+Browser dApp
+    ↓ CIP-103 JSON-RPC (HTTP/SSE)
+Wallet Gateway  ←→  Identity Provider (OAuth/OIDC)
+    ↓
+    ↓ Ledger API
+Canton Validator Node
+```
+
+The Gateway exposes three distinct interfaces:
+
+| Interface | Used by | Purpose |
+|---|---|---|
+| **dApp API** (`/api/v0/dapp`) | Browser dApps via dApp SDK | Connect wallets, list accounts, prepare and execute transactions |
+| **User API** (`/api/v0/user`) | Gateway web UI or automation scripts | Manage wallets, networks, IDPs, and sessions |
+| **Web UI** (gateway root URL) | End users | Browser-based wallet management and transaction approval |
+
+## What the Wallet Gateway handles for you
+
+<CardGroup cols={2}>
+
+<Card title="Authentication" icon="lock">
+  Integrates with your existing OAuth/OIDC provider so users authenticate with credentials they already have.
+</Card>
+
+<Card title="Wallet Management" icon="wallet">
+  Lets users create wallets (external Canton parties), set a primary wallet, and manage multiple accounts.
+</Card>
+
+<Card title="Transaction Approval" icon="check-circle">
+  Presents an approval UI when a dApp requests a transaction. Users review and sign or reject before anything reaches the ledger.
+</Card>
+
+<Card title="Signing Provider Abstraction" icon="key">
+  Supports multiple key management backends — internal storage, Fireblocks, Dfns, Blockdaemon, or participant-based signing.
+</Card>
+
+</CardGroup>
+
+## Typical user flows
+
+### User sets up a wallet
+
+<Steps>
+  <Step title="Login">
+    The user opens the Gateway web UI, selects a network and identity provider, and completes the OAuth login flow.
+  </Step>
+  <Step title="Create a wallet">
+    The user creates a new wallet by choosing a network, signing provider, and party hint. The Gateway onboards an external party on their behalf.
+  </Step>
+  <Step title="Set primary wallet">
+    The user sets one wallet as primary. This is the party returned by `getPrimaryAccount()` to connected dApps.
+  </Step>
+</Steps>
+
+### dApp connects and submits a transaction
+
+<Steps>
+  <Step title="Connect">
+    The dApp calls `sdk.connect()`. If the user is not logged in, the Gateway redirects them to the login page.
+  </Step>
+  <Step title="List accounts">
+    The dApp calls `sdk.listAccounts()` to discover the user's parties.
+  </Step>
+  <Step title="Submit transaction">
+    The dApp calls `sdk.prepareExecute(commands)`. The Gateway opens the Approve page where the user reviews and signs — or rejects — the transaction.
+  </Step>
+  <Step title="Receive result">
+    The dApp receives the result via `sdk.onTxChanged()`. The update ID is available on success.
+  </Step>
+</Steps>
+
+### Automated wallet setup (User API)
+
+For scripting or custom UIs, you can drive wallet setup via the User API: add a session, configure networks and IDPs, create wallets, and call `sign()` and `execute()` programmatically.
+
+## Deployment considerations
+
+<Note>
+The Wallet Gateway is designed to be deployed by you — either as a self-managed service or behind a reverse proxy. It is not a hosted service provided by the Canton Foundation.
+</Note>
+
+| Environment | Recommended storage | Auth |
+|---|---|---|
+| Local development | SQLite | Self-signed tokens |
+| Staging | SQLite or PostgreSQL | OAuth with test IDP |
+| Production | PostgreSQL | OAuth (client_credentials or authorization_code) |
+
+For production deployments, use an external signing provider (Fireblocks, Dfns, or participant-based) rather than the Gateway's internal key storage.
+
+<Warning>
+If you use the Wallet Gateway as a signing provider, private keys are stored in the signing store database. This is not recommended for production environments with real assets. Use an external HSM-backed signing provider instead.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Configuration" icon="sliders" href="/integrations/wallet-gateway/configuration">
+  Configure the Gateway for your environment — storage, auth, networks, and CORS.
+</Card>
+
+<Card title="Usage" icon="play" href="/integrations/wallet-gateway/usage">
+  Understand the web UI, User API, and dApp API interaction flows.
+</Card>
+
+<Card title="Signing Providers" icon="key" href="/integrations/wallet-gateway/signing-providers">
+  Choose and configure a signing provider for your deployment.
+</Card>
+
+<Card title="dApp SDK" icon="puzzle-piece" href="/integrations/dapp-sdk/overview">
+  Connect your browser dApp to the Gateway using the dApp SDK.
+</Card>
+
+</CardGroup>

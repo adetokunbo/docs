@@ -1,0 +1,204 @@
+---
+title: "Daml Script: Testing and Automation for Canton Contracts"
+sidebarTitle: "Daml Script"
+description: "Write and run Daml Script test scenarios with dpm test to verify your contract logic, authorization rules, and multi-party Daml workflows."
+---
+
+Daml Script is the primary testing tool for Daml contracts. You write test scenarios as `Script ()` values in Daml source files and run them with `dpm test`. Scripts execute against a lightweight in-memory ledger and can allocate parties, submit commands, query state, assert outcomes, and manipulate time — all without a running Canton node.
+
+## Writing a Test Script
+
+A Daml Script is a function returning `Script ()`. Declare it as a top-level value and introduce it with `script do`:
+
+```haskell
+module Licensing.LicenseTests where
+
+import Daml.Script
+import Licensing.License
+
+testCreateAndRevoke : Script ()
+testCreateAndRevoke = script do
+  -- Allocate test parties
+  provider <- allocateParty "Provider"
+  user     <- allocateParty "User"
+
+  -- Create a License contract as the provider
+  licenseId <- submit provider do
+    createCmd License with
+      provider    = provider
+      user        = user
+      description = "Standard License"
+      expiresAt   = datetime 2025 Dec 31 0 0 0
+
+  -- Verify the user can see the contract
+  contracts <- query @License user
+  assertMsg "Expected one active license" (length contracts == 1)
+
+  -- Revoke it as the provider
+  submit provider do
+    exerciseCmd licenseId Revoke
+
+  -- Confirm it is gone
+  contracts' <- query @License user
+  assertMsg "Expected no active licenses after revoke" (length contracts' == 0)
+```
+
+Keep templates and tests in separate packages for clean deployment — your test package depends on your contract package, but you never deploy test code to a validator.
+
+## Running Tests
+
+### With `dpm test`
+
+Run all scripts in the current package:
+
+```bash
+dpm test
+```
+
+The output shows each script's result, the number of active contracts at the end, and the number of transactions executed:
+
+```
+Test Summary
+
+Licensing.LicenseTests:testCreateAndRevoke: ok, 0 active contracts, 3 transactions.
+Licensing.LicenseTests:testUnauthorizedRevoke: ok, 1 active contracts, 2 transactions.
+```
+
+A coverage report follows, showing which templates and choices were exercised:
+
+```
+External templates
+  2 defined
+  2 (100.0%) created in any tests
+External template choices
+  4 defined
+  3 ( 75.0%) exercised in any tests
+```
+
+### In Daml Studio
+
+When you have the Daml Studio VS Code extension open (`dpm studio`), a **Script results** code lens appears above each script definition. Click it to run the script and see the results in a side panel. The panel offers two views:
+
+- **Table view** — Active contracts at the end of the script, with columns showing which parties can see each contract (S = signatory, O = observer, W = witness, D = divulged)
+- **Transaction view** — Every transaction and sub-transaction in sequence, useful for debugging authorization failures
+
+Changes to your Daml code update the side panel in real time.
+
+## Key Script Functions
+
+### Party Allocation
+
+```haskell
+alice <- allocateParty "Alice"
+bob   <- allocateParty "Bob"
+```
+
+Creates test parties that exist only for the duration of the script. Party names are hints for display and do not need to match production party identifiers.
+
+### Command Submission
+
+Use `submit` to send commands as a specific party:
+
+```haskell
+contractId <- submit alice do
+  createCmd MyTemplate with owner = alice; value = 42
+```
+
+Use `submitMustFail` to assert that a command should be rejected — for example, to verify authorization rules:
+
+```haskell
+submitMustFail bob do
+  exerciseCmd contractId OwnerOnlyChoice
+```
+
+`submitMustFail` does not affect the ledger state. Use it wherever you need to prove that unauthorized or invalid operations are correctly rejected.
+
+### Querying State
+
+```haskell
+-- Query all active contracts visible to a party
+contracts <- query @MyTemplate alice
+
+-- Query and get both contract ID and payload
+contractsWithIds <- queryFilter @MyTemplate alice (\c -> c.value > 10)
+```
+
+### Assertions
+
+```haskell
+-- Assert a condition with a message
+assertMsg "Expected contract to exist" (not (null contracts))
+
+-- Assert equality
+assertEq expectedValue actualValue
+```
+
+### Time Manipulation
+
+For contracts with time-dependent logic such as expiration dates or vesting schedules:
+
+```haskell
+-- Advance the ledger clock by 30 days
+passTime (days 30)
+
+-- Set the ledger clock to a specific time
+setTime (datetime 2026 Jan 1 0 0 0)
+```
+
+`passTime` is essential for testing workflows that depend on elapsed time.
+
+## Test Organization
+
+Structure your test packages to mirror your contract packages:
+
+```
+my-project/
+  contracts/
+    daml/
+      Licensing/License.daml
+    daml.yaml
+  tests/
+    daml/
+      Licensing/LicenseTests.daml
+    daml.yaml          # depends on contracts/
+  multi-package.yaml
+```
+
+The `tests/daml.yaml` declares a dependency on the `contracts` package:
+
+```yaml
+sdk-version: 3.4.11
+name: my-project-tests
+source: daml
+version: 0.0.1
+dependencies:
+  - daml-prim
+  - daml-stdlib
+  - daml-script
+  - ../contracts/.daml/dist/my-project-contracts-0.0.1.dar
+```
+
+Run `dpm test` from the `tests/` directory, or `dpm build --all && dpm test` from the project root using `multi-package.yaml`.
+
+## Running Scripts Against a Live Ledger
+
+In addition to the in-memory test ledger, you can run Daml Scripts against a real participant node. This is useful for ledger initialization and setup scripts:
+
+```bash
+dpm script \
+  --ledger-host localhost \
+  --port 6865 \
+  --dar .daml/dist/my-project-0.0.1.dar \
+  --script-name MyModule:initializeNetwork
+```
+
+<Warning>
+Running scripts against a live ledger modifies real ledger state. Use this for initialization and setup, not for regular testing.
+</Warning>
+
+## Related Pages
+
+- [Testing Daml Contracts](/appdev/daml/testing) — Full testing tutorial with examples
+- [Sandbox](/sdks/tools/sandbox) — Integration testing beyond Daml Script with a real Canton node
+- [Daml Studio](/sdks/tools/daml-studio) — Visualize script results inline in VS Code
+- [dpm CLI reference](/sdks/cli/dpm) — `dpm test` options and flags

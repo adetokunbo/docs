@@ -1,0 +1,368 @@
+---
+title: "Common Daml Design Patterns for Multi-Party Workflows"
+sidebarTitle: "Design Patterns"
+description: "Apply proven Daml patterns — Propose-Accept, delegation, authorization, locking, and multi-party agreement — to build composable Canton workflows."
+---
+
+Building on Canton means modeling real-world multi-party agreements in Daml. Real agreements involve negotiation, conditional rights, and time-sensitive states. Daml's authorization model gives you precise control over all of these, but the patterns for implementing them correctly are not always obvious. This page covers the five most important design patterns, with full code examples for each. All examples use a `Coin` asset model to keep the context consistent.
+
+<Tip>
+Load the companion code with `dpm new intro-compose --template daml-intro-compose`. It contains the full asset-holding and trading model that demonstrates all of these patterns in production-quality form.
+</Tip>
+
+## How transactions compose
+
+Before diving into patterns, understand how Daml choices compose transactions. A choice body is a sequence of `Update` actions inside a `do` block. Each action can create contracts, archive contracts, or exercise choices on other contracts — building a tree of nested actions that executes atomically.
+
+Here is a `Split` choice that performs two creates in its consequences:
+
+```haskell
+module Intro.Asset where
+
+template Asset
+  with
+    issuer    : Party
+    owner     : Party
+    symbol    : Text
+    quantity  : Decimal
+    observers : [Party]
+  where
+    signatory issuer, owner
+    observer  observers
+    ensure    quantity > 0.0
+
+    choice Split : (ContractId Asset, ContractId Asset)
+      with splitAmount : Decimal
+      controller owner
+      do
+        assertMsg "Split amount must be positive" (splitAmount > 0.0)
+        assertMsg "Split amount must be less than quantity" (splitAmount < quantity)
+        a1 <- create this with quantity = splitAmount
+        a2 <- create this with quantity = quantity - splitAmount
+        return (a1, a2)
+
+    choice Merge : ContractId Asset
+      with otherCid : ContractId Asset
+      controller owner
+      do
+        other <- fetch otherCid
+        assertMsg "Can only merge same symbol" (other.symbol == symbol)
+        assertMsg "Can only merge same issuer" (other.issuer == issuer)
+        archive otherCid
+        create this with quantity = quantity + other.quantity
+```
+
+`return` wraps a pure value in the `Update` action. Both `Split` and `Merge` execute atomically — either both creates succeed or the entire transaction fails.
+
+## Observers and privacy
+
+Before a party can participate in a multi-party transaction, they need to see the contracts involved. **Observers** are Daml's mechanism for controlled disclosure.
+
+```haskell
+    -- Give the owner the ability to share the asset with counterparties
+    choice SetObservers : ContractId Asset
+      with newObservers : [Party]
+      controller owner
+      do
+        create this with observers = newObservers
+```
+
+Daml's privacy model has two principles:
+1. Parties see actions they have a stake in (are signatory, observer, or required authorizer).
+2. Every party that sees an action also sees its transitive consequences.
+
+Principle 2 means that if Alice and Bob are both involved in a `Trade_Settle` action, they both see all the nested creates inside it — even asset contracts they were not previously observers on. This is called **divulgence**, and you need to account for it when designing privacy-sensitive models.
+
+## Pattern 1: Propose-Accept
+
+The Propose-Accept pattern gets two parties to agree on a shared contract. One party creates a *proposal*; the other accepts, rejects, or counters.
+
+**When to use it:** Any time you need a second party's signature on a new contract, and there is no standing relationship that pre-authorizes the action.
+
+The `CoinMaster` contract lets the issuer invite new owners via a proposal:
+
+```haskell
+module Patterns.ProposeAccept where
+
+template CoinMaster
+  with
+    issuer : Party
+  where
+    signatory issuer
+
+    nonconsuming choice Invite : ContractId CoinInvitation
+      with newOwner : Party
+      controller issuer
+      do
+        create CoinInvitation with issuer; newOwner
+
+template CoinInvitation
+  with
+    issuer   : Party
+    newOwner : Party
+  where
+    signatory issuer
+    observer  newOwner
+
+    -- The invited party accepts to receive a Coin
+    choice CoinInvitation_Accept : ContractId Coin
+      controller newOwner
+      do
+        create Coin with issuer; owner = newOwner; amount = 0.0
+
+    -- Either party can abandon the invitation
+    choice CoinInvitation_Reject : ()
+      controller newOwner
+      do return ()
+
+    choice CoinInvitation_Cancel : ()
+      controller issuer
+      do return ()
+
+template Coin
+  with
+    issuer : Party
+    owner  : Party
+    amount : Decimal
+  where
+    signatory issuer, owner
+    ensure    amount >= 0.0
+```
+
+When `newOwner` exercises `CoinInvitation_Accept`, their authority is added to the issuer's, allowing a `Coin` with both signatories to be created. Neither party can be forced onto the `Coin` contract without consent.
+
+Always include `Reject` and `Cancel` choices. Without a `Cancel`, an open invitation could be abused as a time-limited option by the invited party.
+
+## Pattern 2: Delegation
+
+The delegation pattern gives one party (the *agent*) the right to act on behalf of another party (the *principal*) for a specific, limited purpose. The principal creates a delegation contract that the agent can exercise without the principal's involvement in each transaction.
+
+**When to use it:** Custodian relationships, automated settlement agents, any scenario where a trusted third party needs to act on your behalf repeatedly.
+
+```haskell
+module Patterns.Delegation where
+
+-- Power of Attorney: principal grants agent the right to transfer Coins
+template CoinPoA
+  with
+    principal : Party
+    attorney  : Party
+  where
+    signatory principal
+    observer  attorney
+
+    nonconsuming choice TransferCoin : ContractId Coin
+      with
+        coinCid   : ContractId Coin
+        newOwner  : Party
+      controller attorney
+      do
+        exercise coinCid Transfer with newOwner
+
+template Coin
+  with
+    issuer    : Party
+    owner     : Party
+    amount    : Decimal
+    observers : [Party]
+  where
+    signatory issuer, owner
+
+    choice Transfer : ContractId Coin
+      with newOwner : Party
+      controller owner
+      do
+        create this with owner = newOwner; observers = []
+
+    -- Disclosure: principal must show the coin to the attorney before delegation
+    choice Disclose : ContractId Coin
+      with viewer : Party
+      controller owner
+      do
+        create this with observers = viewer :: observers
+```
+
+The `TransferCoin` choice on `CoinPoA` exercises `Transfer` on the `Coin`. This works because:
+
+- `TransferCoin`'s consequences are authorized by its actor (attorney) + signatories of `CoinPoA` (principal)
+- `Transfer`'s controller is `owner` (principal) → required authorizer is principal → which is in the parent's authorizer set ✓
+
+The attorney must first be added as an observer on the coin via `Disclose` before they can reference it in `TransferCoin`.
+
+## Pattern 3: Authorization tokens
+
+Authorization tokens verify that a party has been granted a specific permission before allowing an action. The token is a separate contract that acts as proof of eligibility.
+
+**When to use it:** Accreditation checks (only KYC-approved parties can receive transfers), role-based access control, conditional workflows where eligibility may be revoked.
+
+```haskell
+module Patterns.Authorization where
+
+-- The issuer creates an authorization token for approved parties
+template CoinRecipientAuthorization
+  with
+    issuer      : Party
+    recipient   : Party
+  where
+    signatory issuer
+    observer  recipient
+
+template TransferProposal
+  with
+    coin     : Coin
+    newOwner : Party
+  where
+    signatory coin.issuer, coin.owner
+    observer  newOwner
+
+    choice AcceptTransfer : ContractId Coin
+      with authCid : ContractId CoinRecipientAuthorization
+      controller newOwner
+      do
+        auth <- fetch authCid
+        -- Verify the authorization token is valid for this transfer
+        assertMsg "Authorization issuer mismatch" (auth.issuer == coin.issuer)
+        assertMsg "Authorization recipient mismatch" (auth.recipient == newOwner)
+        create coin with owner = newOwner
+```
+
+If the issuer revokes the authorization token before the transfer is accepted, the `fetch authCid` succeeds but the `archive` that happens automatically at the end of the exercised choice means a future attempt on the same auth token would fail. For a stricter model, have `AcceptTransfer` exercise an `Archive` choice on the authorization, consuming it.
+
+## Pattern 4: Locking
+
+Locking prevents a contract from being transferred or acted on while it is in a "locked" state. This is essential for atomic settlement where assets must be frozen during the clearing window.
+
+**When to use it:** Clearing and settlement, order books, any scenario where an asset must be reserved but not yet transferred.
+
+### Locking by state change
+
+Add a `locker` field. When `owner == locker`, the coin is unlocked. When they differ, the locker controls unlock:
+
+```haskell
+module Patterns.Locking where
+
+template Coin
+  with
+    issuer : Party
+    owner  : Party
+    locker : Party   -- equals owner when unlocked
+    amount : Decimal
+  where
+    signatory issuer, owner
+
+    -- Can only transfer if not locked (owner controls lock)
+    choice Transfer : ContractId Coin
+      with newOwner : Party
+      controller owner
+      do
+        assertMsg "Cannot transfer a locked coin" (owner == locker)
+        create this with owner = newOwner; locker = newOwner
+
+    -- Lock the coin: owner hands control to a third party
+    choice Lock : ContractId Coin
+      with newLocker : Party
+      controller owner
+      do
+        create this with locker = newLocker
+
+    -- Unlock: only the locker can release the coin
+    choice Unlock : ContractId Coin
+      controller locker
+      do
+        create this with locker = owner
+```
+
+Two other locking approaches exist:
+
+- **Locking by archiving** — archive the original `Coin` and create a `LockedCoin` wrapper with `Unlock` and `Clawback` choices. The original contract no longer exists while locked.
+- **Locking by safekeeping** — transfer the coin to a trusted escrow party who holds it and returns it on agreed conditions.
+
+Choose state-change locking for simplicity. Choose archive-based locking when you need the locked state to be independently verifiable on the ledger.
+
+## Pattern 5: Multiple party agreement
+
+When more than two parties must all sign a contract, you need a workflow that collects signatures one by one. A `Pending` contract tracks who has signed so far. Once all required signatories have signed, any of them can finalize.
+
+**When to use it:** Three-way or N-way agreements, consortium approvals, regulatory sign-offs.
+
+```haskell
+module Patterns.MultiParty where
+
+-- The final agreement everyone has signed
+template Agreement
+  with
+    signatories : [Party]
+    terms       : Text
+  where
+    signatory signatories  -- all parties in the list are signatories
+    ensure (length signatories > 0)
+
+-- Pending collects signatures progressively
+template Pending
+  with
+    finalAgreement : Agreement
+    alreadySigned  : [Party]
+  where
+    signatory alreadySigned
+    observer  finalAgreement.signatories
+
+    -- Any required signatory who has not yet signed can add their signature
+    choice Sign : ContractId Pending
+      with signer : Party
+      controller signer
+      do
+        assertMsg "Signer must be a required signatory" 
+          (signer `elem` finalAgreement.signatories)
+        assertMsg "Signer has already signed" 
+          (signer `notElem` alreadySigned)
+        create this with alreadySigned = signer :: alreadySigned
+
+    -- Once all have signed, finalize to create the Agreement
+    choice Finalize : ContractId Agreement
+      with finalizer : Party
+      controller finalizer
+      do
+        assertMsg "Not all parties have signed"
+          (all (`elem` alreadySigned) finalAgreement.signatories)
+        create finalAgreement
+```
+
+The first party kicks off the workflow by creating a `Pending` contract listing only themselves in `alreadySigned`. Others sign in any order. Once the last signature is collected, any party calls `Finalize`.
+
+<Note>
+The `Pending` template uses `signatory alreadySigned`, which means each new `Sign` exercise creates a new `Pending` contract with an expanded `alreadySigned` list. The previous `Pending` is archived. This is the "archive and re-create" pattern for accumulating state.
+</Note>
+
+## Transaction atomicity
+
+All patterns above rely on the fact that Daml transactions are **atomic**: either every action in the transaction succeeds, or the entire transaction is rolled back. There are no partial commits.
+
+This is the foundation of safe settlement in Canton. A `Trade_Settle` choice that transfers Asset A from Alice to Bob and Asset B from Bob to Alice cannot partially execute — both legs settle or neither does.
+
+```haskell
+choice Trade_Settle : (ContractId Asset, ContractId Asset)
+  with
+    quoteAssetCid   : ContractId Asset
+    baseApprovalCid : ContractId TransferApproval
+  controller buyer
+  do
+    -- Both of these succeed or both fail — atomically
+    newBaseAsset  <- exercise baseApprovalCid TransferApproval_Transfer
+                      with assetCid = baseAssetCid
+    newQuoteAsset <- exercise quoteAssetCid Transfer with newOwner = seller
+    return (newBaseAsset, newQuoteAsset)
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Testing" icon="flask" href="/appdev/daml/testing">
+  Write Daml Scripts to test these patterns, check authorization failures, and measure choice coverage.
+</Card>
+
+<Card title="Choices and Authorization" icon="key" href="/appdev/daml/choices-and-authorization">
+  Review the formal authorization model to reason through complex multi-party transaction trees.
+</Card>
+
+</CardGroup>

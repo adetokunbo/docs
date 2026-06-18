@@ -1,0 +1,356 @@
+---
+title: "Choices and Authorization in Daml Contracts"
+sidebarTitle: "Choices & Authorization"
+description: "Learn how Daml choices delegate rights between parties and how the authorization model enforces who can create, exercise, and archive contracts."
+---
+
+Choices are the methods of Daml contracts. They define the transformations parties can perform on the ledger — creating new contracts, archiving old ones, and triggering downstream actions. Crucially, every choice declares *who* has the right to exercise it, and the Daml protocol enforces this at the transaction level without any runtime permission checks in your code. This page covers how to define choices, how to delegate rights through multi-party patterns, and how to reason through Daml's authorization rules.
+
+<Tip>
+Load the companion code by running `dpm new intro-choices --template daml-intro-choices` for basic choices, and `dpm new intro-parties --template daml-intro-parties` for the authorization examples.
+</Tip>
+
+## Choices as methods
+
+Think of choices as methods on a class, but with two key differences: they declare their own authorization (the `controller` clause), and they are consuming by default — exercising a choice archives the contract unless you mark it `nonconsuming`.
+
+Here is a `Contact` template with a choice to update a telephone number:
+
+```haskell
+module Contact where
+
+template Contact
+  with
+    owner     : Party
+    party     : Party
+    address   : Text
+    telephone : Text
+  where
+    signatory owner
+    observer  party
+
+    choice UpdateTelephone : ContractId Contact
+      with
+        newTelephone : Text
+      controller owner
+      do
+        create this with telephone = newTelephone
+```
+
+Breaking this down:
+
+- **`choice UpdateTelephone`** — declares a new choice. The name `UpdateTelephone` also becomes a record type `UpdateTelephone with newTelephone : Text`.
+- **`: ContractId Contact`** — the return type. This choice archives the current contract and creates a new one, returning the new contract's ID.
+- **`with newTelephone : Text`** — choice arguments, declared like a record.
+- **`controller owner`** — only `owner` can exercise this choice. The protocol enforces this; your code does not need to check.
+- **`do create this with telephone = newTelephone`** — the body. `this` refers to the current contract's fields. Since choices are consuming by default, the current contract is automatically archived.
+
+## Exercising choices
+
+In a Daml Script, exercise a choice using `exerciseCmd`:
+
+```haskell
+testContact : Script ()
+testContact = do
+  alice <- allocateParty "Alice"
+  bob   <- allocateParty "Bob"
+
+  contactCid <- submit alice do
+    createCmd Contact with
+      owner     = alice
+      party     = bob
+      address   = "1 Bobstreet"
+      telephone = "012 345 6789"
+
+  -- Only alice (the controller) can exercise UpdateTelephone
+  newContactCid <- submit alice do
+    exerciseCmd contactCid UpdateTelephone with
+      newTelephone = "098 7654 321"
+
+  -- This would fail — bob is not the controller
+  submitMustFail bob do
+    exerciseCmd contactCid UpdateTelephone with newTelephone = "111"
+
+  return ()
+```
+
+Inside a choice body (on the ledger), use `exercise` without the `Cmd` suffix.
+
+## Consuming vs. non-consuming choices
+
+Choices are **consuming** by default: the contract is archived when the choice is exercised. Use `nonconsuming` to keep the contract active:
+
+```haskell
+template LicenseManager
+  with
+    provider : Party
+    user     : Party
+  where
+    signatory provider
+
+    -- Consuming: archives the manager and creates a new license
+    choice IssueLicense : ContractId License
+      with licenseId : Text
+      controller provider
+      do
+        create License with provider; user; licenseId; isActive = True
+
+    -- Non-consuming: provider can call this repeatedly without losing the manager
+    nonconsuming choice RenewLicense : ContractId License
+      with
+        existingLicenseCid : ContractId License
+        newExpiry          : Time
+      controller provider
+      do
+        exercise existingLicenseCid SetExpiry with newExpiry
+```
+
+## Delegation: giving another party a right
+
+Choices can give rights to parties who are not signatories. The `UpdateAddress` choice below lets `party` (Bob) update his own address on Alice's contact entry:
+
+```haskell
+    choice UpdateAddress : ContractId Contact
+      with
+        newAddress : Text
+      controller party   -- party (Bob) controls this choice, not owner (Alice)
+      do
+        create this with address = newAddress
+```
+
+Now Bob can submit `exerciseCmd contactCid UpdateAddress with newAddress = "2 Bobstreet"` without Alice's involvement.
+
+## The Propose-Accept pattern
+
+When you want to create a contract that requires two parties' authorization, you cannot force both signatories onto it in a single step — each party must provide their own authority. The **Propose-Accept** pattern solves this:
+
+1. The proposing party creates a *proposal* contract (signed only by them).
+2. The accepting party exercises an `Accept` choice on the proposal, adding their authority.
+3. The `Accept` choice creates the final contract with both signatories.
+
+```haskell
+module Iou where
+
+-- The final IOU requires both issuer and owner as signatories
+template Iou
+  with
+    issuer : Party
+    owner  : Party
+    amount : Decimal
+    currency : Text
+  where
+    signatory issuer, owner
+    ensure amount > 0.0
+
+-- The proposal is only signed by the issuer
+template IouProposal
+  with
+    iou : Iou
+  where
+    signatory iou.issuer
+    observer  iou.owner
+
+    -- The owner accepts, adding their authority to create the Iou
+    choice IouProposal_Accept : ContractId Iou
+      controller iou.owner
+      do
+        create iou
+
+    -- The issuer can cancel an unanswered proposal
+    choice IouProposal_Reject : ()
+      controller iou.owner
+      do return ()
+
+    choice IouProposal_Cancel : ()
+      controller iou.issuer
+      do return ()
+```
+
+<Note>
+Qualify choice names (`IouProposal_Accept` rather than `Accept`) to ensure uniqueness. Each choice name creates a record type in scope, and two choices with the same name in the same module will conflict.
+</Note>
+
+## Transfer proposals
+
+The same Propose-Accept pattern handles transfers. A `TransferProposal` carries the current owner's authority; the new owner accepts to take ownership:
+
+```haskell
+template IouTransferProposal
+  with
+    iou      : Iou
+    newOwner : Party
+  where
+    signatory iou.issuer, iou.owner
+    observer  newOwner
+
+    choice IouTransferProposal_Accept : ContractId Iou
+      controller newOwner
+      do
+        create iou with owner = newOwner
+
+    choice IouTransferProposal_Reject : ContractId Iou
+      controller newOwner
+      do
+        create iou  -- return to current owner unchanged
+
+    choice IouTransferProposal_Cancel : ContractId Iou
+      controller iou.owner
+      do
+        create iou
+```
+
+To allow the owner to propose a transfer, add a `ProposeTransfer` choice to the `Iou` template:
+
+```haskell
+    choice ProposeTransfer : ContractId IouTransferProposal
+      with newOwner : Party
+      controller iou.owner
+      do
+        create IouTransferProposal with iou = this; newOwner
+```
+
+## Multi-party authorization
+
+When a choice requires the authority of two parties simultaneously, list both as controllers. Neither can exercise the choice unilaterally:
+
+```haskell
+    choice Mutual_Transfer : ContractId Iou
+      with newOwner : Party
+      controller owner, newOwner   -- both must act together
+      do
+        create this with owner = newOwner
+```
+
+## Daml's authorization model
+
+Understanding the formal authorization rules lets you design contract models that never produce authorization errors at runtime.
+
+### The rules
+
+Every action in a transaction has **required authorizers** — the parties that must have authorized it:
+
+| Action | Required authorizers |
+|--------|----------------------|
+| `create MyContract` | The signatories of `MyContract` |
+| `exercise cid MyChoice` | The controllers of `MyChoice` |
+| `archive cid` | The signatories of the contract (implicit `Archive` choice) |
+
+Every transaction has **authorizers** — the parties that actually did authorize it:
+
+- The **root** of a submitted transaction is authorized by the submitting party.
+- The **consequences** of an `exercise` action are authorized by the choice's actors **plus** the signatories of the contract on which the exercise was performed.
+
+The rule is: **the required authorizers of every action must be a subset of the authorizers of its parent transaction.**
+
+### Authorization example: IouSender
+
+This example shows how authority flows through a nested transaction:
+
+```haskell
+-- A standing authorization: sender can send Ious to receiver
+template IouSender
+  with
+    sender   : Party
+    receiver : Party
+  where
+    signatory receiver  -- receiver pre-authorizes
+    observer  sender
+
+    nonconsuming choice Send_Iou : ContractId Iou
+      with iouCid : ContractId Iou
+      controller sender
+      do
+        iou <- fetch iouCid
+        assert (iou.owner == sender)
+        exercise iouCid Mutual_Transfer with newOwner = receiver
+```
+
+When Bob submits `exerciseCmd senderCid Send_Iou with iouCid`:
+
+1. Bob submits → root transaction authorized by **Bob**
+2. `Send_Iou` controller is `sender` (Bob) → required authorizers = **Bob** ✓
+3. Consequences of `Send_Iou` are authorized by actors (**Bob**) + signatories of `IouSender` (**Charlie** as receiver) = **Bob and Charlie**
+4. `Mutual_Transfer` controllers are `owner` (Bob) and `newOwner` (Charlie) → required authorizers = **Bob and Charlie** ✓
+5. Consequences of `Mutual_Transfer` authorized by actors (Bob, Charlie) + signatories of Iou (Alice, Bob) = **Alice, Bob, Charlie**
+6. `create Iou with issuer = Alice, owner = Charlie` requires **Alice and Charlie** → subset of Alice, Bob, Charlie ✓
+
+### Authority is not transitive
+
+Just because Alice gives Bob some authority does not mean Bob can pass it to Charlie. Each exercise must be properly authorized in the transaction tree:
+
+```haskell
+-- This FAILS: Alice's authority does not automatically flow to Charlie
+template NonTransitive
+  with alice : Party; bob : Party
+  where
+    signatory alice, bob
+
+    choice TryA : ()
+      controller alice
+      do exercise self TryB
+
+    choice TryB : ()
+      controller bob
+      do
+        -- This fails! The consequences of TryA are only authorized by
+        -- alice (actor) + alice, bob (signatories of NonTransitive).
+        -- Bob's authority is NOT automatically available here to create
+        -- a contract that requires bob as signatory without bob explicitly acting.
+        return ()
+```
+
+## Choices in the ledger model
+
+A **transaction** is a tree of actions. Each action can have consequences (child actions). This structure is how complex multi-step workflows execute atomically:
+
+```
+TX 2
+#2:0  Alice exercises UpdateTelephone on #0:0
+      children:
+      #2:1  Alice creates Contact (new telephone number)
+```
+
+The three kinds of action:
+
+- **`create`** — creates a new active contract. No children.
+- **`exercise`** — exercises a choice; has a sub-transaction of consequences.
+- **`fetch`** — verifies a contract is active. No children.
+
+`consuming` exercises archive the contract. `nonconsuming` exercises do not.
+
+## Role contracts for ongoing authorization
+
+For relationships that authorize repeated actions over time, create a **role contract** instead of a one-time proposal:
+
+```haskell
+template AssetHolder
+  with
+    issuer : Party
+    owner  : Party
+  where
+    signatory issuer, owner  -- issuer controls who can hold assets
+
+    nonconsuming choice AssetHolder_Issue : ContractId Asset
+      with
+        symbol   : Text
+        quantity : Decimal
+      controller issuer
+      do
+        create Asset with issuer; owner; symbol; quantity; observers = []
+```
+
+The `AssetHolder` contract is a standing agreement. The `issuer` can call `AssetHolder_Issue` multiple times to issue new assets to `owner` without creating a new proposal each time.
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Design Patterns" icon="shapes" href="/appdev/daml/design-patterns">
+  Learn common multi-party workflow patterns: Propose-Accept at scale, delegation, locking, and multi-party agreement.
+</Card>
+
+<Card title="Testing" icon="flask" href="/appdev/daml/testing">
+  Write Daml Scripts to test your authorization rules, simulate failed attempts, and verify multi-party workflows.
+</Card>
+
+</CardGroup>

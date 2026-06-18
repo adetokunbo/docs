@@ -1,0 +1,305 @@
+---
+title: "Scripting Canton Console for Automation"
+sidebarTitle: "Scripting"
+description: "Write and run Canton Console scripts in Scala to automate health checks, batch DAR uploads, scheduled tasks, and other operator workflows."
+---
+
+The Canton Console is built on [Ammonite](http://ammonite.io), a Scala-based REPL and scripting framework. Every command you type in the console is valid Scala, which means you can write loops, define functions, bind variables, and compose operations exactly as you would in a Scala program. This makes the console equally useful for one-off investigation and for production automation scripts you run on a schedule.
+
+## Scala basics in the console
+
+A few Scala patterns come up repeatedly in operator scripts. Here is a quick reference.
+
+### Variable binding
+
+```scala
+// Bind the result of a command to a variable for reuse
+val participantId = participant.id
+val connectedSynchronizers = participant.synchronizers.list_connected()
+
+println(s"Participant: $participantId")
+println(s"Connected to ${connectedSynchronizers.size} synchronizer(s)")
+```
+
+### String interpolation
+
+```scala
+// Use s"..." to embed values in strings
+val alias = "global-synchronizer"
+val syncId = participant.synchronizers.list_connected()
+  .find(_.synchronizerAlias.unwrap == alias)
+  .map(_.synchronizerId)
+  .getOrElse("not connected")
+
+println(s"Synchronizer ID for $alias: $syncId")
+```
+
+### Collections and iteration
+
+```scala
+// Map over a list of parties and print each one
+participant.parties.list().foreach { partyDetails =>
+  println(s"  ${partyDetails.party}")
+}
+
+// Filter and collect
+val localParties = participant.parties.list()
+  .filter(_.participants.exists(_.permission == ParticipantPermission.Submission))
+```
+
+The console also provides implicit type conversions. When a command expects a `SynchronizerAlias`, `Fingerprint`, or `Identifier`, you can pass a plain `String` and it converts automatically — so `"global-synchronizer"` works wherever a `SynchronizerAlias` is expected.
+
+## Loading and running script files
+
+Canton scripts use the `.canton` file extension by convention. You can run them two ways.
+
+### Run a script non-interactively
+
+```bash
+# Start Canton, run the script, then exit
+./bin/canton run myscript.canton -c myconfig.conf
+```
+
+This is the standard approach for unattended automation — the console executes the script top-to-bottom and exits when finished. Use it for cron jobs, CI pipelines, and Kubernetes CronJobs.
+
+### Load a script inside an interactive session
+
+From an interactive console session, you can load a script file:
+
+```scala
+// Load and execute a script inside the running console
+interp.load.exec(os.Path("/opt/canton/scripts/myscript.canton"))
+```
+
+You can also load compiled JARs — for example, Daml codegen bindings — directly into the console session:
+
+```scala
+// Add a JAR to the console's classpath
+interp.load.jar(os.Path("/opt/canton/lib/my-daml-bindings.jar"))
+```
+
+### Bootstrap scripts
+
+A bootstrap script runs automatically when the console starts, then leaves the console open for interactive use:
+
+```bash
+./bin/canton -c myconfig.conf --bootstrap setup.canton
+```
+
+This is useful for setting up initial state — connecting to synchronizers, uploading DARs, enabling parties — and then switching to an interactive session for further work.
+
+## Configuring timeouts
+
+Console command timeouts are configured in your `console.conf` file:
+
+```hocon
+canton {
+  parameters {
+    console {
+      # Applies to commands expected to complete within a known duration
+      timeout = 60 seconds
+      # Applies to long-running commands with unpredictable completion times
+      timeout-unbounded = 3600 seconds
+    }
+  }
+}
+```
+
+You can also pass a timeout directly in a command call:
+
+```scala
+import scala.concurrent.duration._
+
+// Upload a large DAR with an extended timeout
+participant.dars.upload(
+  "path/to/large-application.dar",
+  vetAllPackages = true
+)(timeout = 120.seconds)
+```
+
+The console imports `scala.concurrent.duration._` by default, so expressions like `10.seconds`, `1.minute`, and `30.minutes` work without additional imports.
+
+## Automation patterns
+
+### Health check script
+
+A script that verifies all local nodes are running and prints a summary:
+
+```scala
+// health-check.canton
+val status = participant.health.status
+
+if (status.isActive) {
+  println(s"[OK] Participant is active")
+  participant.synchronizers.list_connected().foreach { sync =>
+    println(s"  Connected: ${sync.synchronizerAlias} (${sync.synchronizerId})")
+  }
+} else {
+  println(s"[WARN] Participant status: $status")
+  sys.exit(1)
+}
+```
+
+### Ping test between participants
+
+```scala
+// ping-test.canton
+val roundTripMs = participant.health.ping(participant2)
+println(s"Ping to participant2: ${roundTripMs}ms")
+
+if (roundTripMs > 5000) {
+  println("[WARN] High round-trip latency — check synchronizer connectivity")
+}
+```
+
+### Batch DAR upload
+
+Upload a DAR to all locally configured participants in one operation:
+
+```scala
+// batch-upload.canton
+val darPath = "path/to/my-application.dar"
+
+// Upload to all local participants at once
+participants.local.dars.upload(darPath)
+println(s"Uploaded $darPath to ${participants.local.size} participant(s)")
+```
+
+If you need more control, iterate explicitly:
+
+```scala
+participants.local.foreach { p =>
+  try {
+    p.dars.upload(darPath)
+    println(s"[OK] Uploaded to ${p.name}")
+  } catch {
+    case e: Exception =>
+      println(s"[ERROR] Failed on ${p.name}: ${e.getMessage}")
+  }
+}
+```
+
+### List connected synchronizers
+
+```scala
+// list-synchronizers.canton
+participant.synchronizers.list_connected().foreach { sync =>
+  val status = if (sync.healthy) "healthy" else "degraded"
+  println(s"${sync.synchronizerAlias}: $status (${sync.synchronizerId})")
+}
+```
+
+### Check party hosting
+
+```scala
+// check-party.canton — verify a party is hosted on this participant
+val filterName = "alice"
+val parties = participant.parties.list(filterParty = filterName)
+
+if (parties.isEmpty) {
+  println(s"[ERROR] No party matching '$filterName' found on this participant")
+  sys.exit(1)
+} else {
+  parties.foreach { p =>
+    println(s"[OK] Party ${p.party} is hosted here")
+  }
+}
+```
+
+### Export and re-import a DAR
+
+```scala
+// Useful for migrating or backing up package state
+val darName = "my-application"
+val exportPath = s"/tmp/${darName}.dar"
+
+// Export: find the DAR hash and write it to a file
+val darHash = participant.dars.list(filterName = darName).head.main
+participant.dars.download(darHash, exportPath)
+println(s"Exported $darName to $exportPath")
+
+// Import: on a different participant or after a reset
+participant2.dars.upload(exportPath)
+println(s"Re-imported $darName on participant2")
+```
+
+## Scheduled tasks with external orchestration
+
+The Canton Console does not include a built-in task scheduler. For recurring tasks, call your `.canton` scripts from an external scheduler:
+
+```bash
+# crontab entry: run health check every 5 minutes, log output
+*/5 * * * * /opt/canton/bin/canton run /opt/canton/scripts/health-check.canton \
+    -c /opt/canton/config/remote.conf \
+    >> /var/log/canton-health.log 2>&1
+```
+
+For Kubernetes, use a CronJob:
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: canton-health-check
+spec:
+  schedule: "*/5 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: canton
+              image: ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:X.Y.Z
+              command:
+                - /app/bin/canton
+                - run
+                - /scripts/health-check.canton
+                - -c
+                - /config/remote.conf
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                - name: config
+                  mountPath: /config
+```
+
+## Remote administration
+
+If your nodes run as daemons, you can script against them from a remote console. Configure the remote connection in your `console.conf`:
+
+```hocon
+canton {
+  remote-participants {
+    participant {
+      ledger-api {
+        address = "my-validator.example.com"
+        port = 5001
+      }
+      admin-api {
+        address = "my-validator.example.com"
+        port = 5002
+      }
+      token = "YOUR_JWT_TOKEN"
+    }
+  }
+}
+```
+
+Then run scripts against the remote node:
+
+```bash
+./bin/canton run myscript.canton -c remote.conf
+```
+
+<Note>
+  Some commands are only available from the local console of the node process itself — particularly low-level repair and initialization operations. Remote consoles cover the vast majority of administrative operations you will need day-to-day.
+</Note>
+
+## Tips for production scripts
+
+- **Specify explicit timeouts** rather than relying on defaults. A script that hangs indefinitely is harder to diagnose than one that fails with a clear timeout error.
+- **Use `try/catch` blocks** around operations that might fail, especially network calls and DAR uploads. Log the error and exit with a non-zero code so your scheduler detects the failure.
+- **Log output with `println`** or write to a file — the console does not persist output by default. For scheduled scripts, redirect stdout to a log file in your cron entry or Kubernetes job spec.
+- **Keep scripts idempotent** where possible. If a script is safe to re-run after partial failure, recovery is straightforward and you avoid needing complex rollback logic.
+- **Test scripts on DevNet first** before running them in production. The Canton protocol is the same across environments, so a script that works on DevNet will work on MainNet.
+- **Version-control your scripts** alongside your configuration files. Treat `.canton` script files the same way you treat Helm values or Terraform modules.

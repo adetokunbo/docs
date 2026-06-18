@@ -1,0 +1,168 @@
+---
+title: "Upgrading Your Canton Validator Node Safely"
+sidebarTitle: "Upgrades"
+description: "Understand the two types of Canton validator upgrades, how to perform version upgrades safely on Docker Compose and Kubernetes, and what to check in release notes."
+---
+
+Keeping your validator node up to date is important for maintaining compatibility with the Canton Network, receiving bug fixes, and avoiding missed rewards from extended downtime. This page explains the two types of upgrades and the steps to perform each one safely.
+
+## Types of upgrades
+
+Canton Network upgrades fall into two categories:
+
+<CardGroup cols={2}>
+  <Card title="Version upgrades" icon="arrow-up">
+    A change from one release to another (e.g. `0.A.X` → `0.B.Y`). Requires manual action by you to update your deployment. Each node can perform these independently.
+  </Card>
+  <Card title="Protocol upgrades" icon="rotate">
+    An upgrade to the underlying synchronizer protocol. The software version may remain the same, and **no action is required from you** — the network handles this automatically.
+  </Card>
+</CardGroup>
+
+This page focuses on **version upgrades**, which you must perform yourself.
+
+## Before you upgrade
+
+<Steps>
+  <Step title="Read the release notes">
+    Before upgrading, always read the release notes for the new version. They describe breaking changes, configuration migrations, and any manual steps required as part of the upgrade. Look for entries that affect validator operators specifically.
+  </Step>
+
+  <Step title="Test on DevNet or TestNet first">
+    DevNet always receives new versions before TestNet and MainNet. TestNet receives them after DevNet. Use this ordering to test your upgrade procedure and verify that your applications behave correctly on the new version before it reaches MainNet.
+  </Step>
+
+  <Step title="Take a backup">
+    Before upgrading, back up your node identities and Postgres databases. See [Backups](/global-synchronizer/operations/backups) for instructions. If the upgrade encounters a problem, you will need these backups to recover.
+  </Step>
+</Steps>
+
+## Upgrade a Docker Compose deployment
+
+<Warning>
+Do not update only the `IMAGE_TAG` environment variable. The Docker Compose files and the `start.sh` script may have changed in ways that are incompatible with the previous version. You must update the full bundle.
+</Warning>
+
+<Steps>
+  <Step title="Download the new release bundle">
+    Download the bundle for the new version and extract it:
+
+    ```bash
+    tar xzvf NEW_VERSION_splice-node.tar.gz
+    ```
+  </Step>
+
+  <Step title="Stop your running node">
+    ```bash
+    cd splice-node/docker-compose/validator
+    ./stop.sh
+    ```
+  </Step>
+
+  <Step title="Copy your configuration">
+    If you made custom changes to `compose.yaml`, `.env`, or `nginx.conf` in the previous bundle, review the new versions of those files and re-apply your customisations. Do not copy the old files directly — the new versions may have changed in ways that break the new release.
+  </Step>
+
+  <Step title="Update the IMAGE_TAG and start">
+    Update `IMAGE_TAG` to the new version and restart with your existing arguments. Pass `-o ""` for the onboarding secret (it was consumed on first deployment):
+
+    ```bash
+    export IMAGE_TAG=NEW_VERSION
+    ./start.sh -s "<SPONSOR_SV_URL>" -o "" -p "<party_hint>" -w
+    ```
+
+    Add `-a` if you have authentication configured:
+
+    ```bash
+    ./start.sh -s "<SPONSOR_SV_URL>" -o "" -p "<party_hint>" -w -a
+    ```
+  </Step>
+
+  <Step title="Verify the upgrade">
+    Check that all containers are running and that you can log in to the wallet UI at [http://wallet.localhost](http://wallet.localhost).
+  </Step>
+</Steps>
+
+## Upgrade a Kubernetes deployment
+
+Kubernetes upgrades use `helm upgrade` to update the deployed charts in place. Your Postgres data is preserved.
+
+<Warning>
+Do not delete or uninstall any Postgres databases, change migration IDs, or modify your onboarding secrets as part of a version upgrade. These changes will corrupt your node's state.
+</Warning>
+
+<Steps>
+  <Step title="Download the new release bundle">
+    ```bash
+    tar xzvf NEW_VERSION_splice-node.tar.gz
+    ```
+  </Step>
+
+  <Step title="Review and update your values files">
+    Compare your current values files against the sample files in the new bundle. Apply any changes described in the release notes. Pay particular attention to:
+    - New required fields or changed field names.
+    - Deprecated configuration options.
+    - Changes to the `scanClient` or `synchronizer` blocks.
+  </Step>
+
+  <Step title="Set the new chart version">
+    ```bash
+    export CHART_VERSION=NEW_VERSION
+    ```
+  </Step>
+
+  <Step title="Upgrade the Helm charts">
+    Upgrade each chart in the same order as the initial installation. Wait for each deployment to stabilise before proceeding:
+
+    ```bash
+    helm upgrade postgres \
+      oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-postgres \
+      -n validator --version ${CHART_VERSION} \
+      -f splice-node/examples/sv-helm/postgres-values-validator-participant.yaml \
+      --wait
+
+    helm upgrade participant \
+      oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-participant \
+      -n validator --version ${CHART_VERSION} \
+      -f splice-node/examples/sv-helm/participant-values.yaml \
+      -f splice-node/examples/sv-helm/standalone-participant-values.yaml \
+      --wait
+
+    helm upgrade validator \
+      oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-validator \
+      -n validator --version ${CHART_VERSION} \
+      -f splice-node/examples/sv-helm/validator-values.yaml \
+      -f splice-node/examples/sv-helm/standalone-validator-values.yaml \
+      --wait
+    ```
+  </Step>
+
+  <Step title="Verify the upgrade">
+    Check that all pods are running in the `validator` namespace:
+
+    ```bash
+    kubectl get pods -n validator
+    ```
+
+    All pods should show `1/1 Running`. Then verify that you can log in to your wallet UI at `https://wallet.validator.YOUR_HOSTNAME`.
+  </Step>
+</Steps>
+
+## Network upgrade schedule
+
+| Network | Receives upgrades |
+|---------|-------------------|
+| DevNet | First — always before TestNet and MainNet |
+| TestNet | After DevNet, before MainNet (shifted reset schedule to never coincide with DevNet) |
+| MainNet | Last — after DevNet and TestNet validation |
+
+Use this schedule to plan your testing: run the new version on DevNet first, validate your applications, then upgrade TestNet, and finally MainNet.
+
+## What not to change during an upgrade
+
+Keep these values the same across upgrades:
+
+- **Postgres database names** — changing these will prevent your apps from connecting to their data.
+- **Migration ID** — this is frozen at the value from your last migration. Only change it when explicitly instructed by the network operators.
+- **Party hint** — this is part of your validator operator party ID and cannot be changed.
+- **Onboarding secrets** — these are consumed on first use. Do not attempt to re-use them.

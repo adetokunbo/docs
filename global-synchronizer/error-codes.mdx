@@ -1,0 +1,208 @@
+---
+title: "Canton Global Synchronizer Error Code Reference"
+sidebarTitle: "Error Codes"
+description: "Look up Canton and Splice error codes encountered by validator operators, with root causes and step-by-step resolution guidance for each."
+---
+
+Canton and Splice error codes follow a structured format: `CATEGORY_ERROR_NAME`. Each error includes a severity level (0 = informational, 9 = critical) and a retryability flag. This page lists the error codes most frequently encountered by Global Synchronizer validator operators, grouped by subsystem.
+
+<Tip>
+  When you encounter an error, always check the full log context around the error message — the surrounding lines usually contain the specific values (party IDs, contract IDs, trace IDs) you need to diagnose the root cause.
+</Tip>
+
+## Participant errors
+
+<Accordion title="PARTICIPANT_TOPOLOGY_UNKNOWN_PARTIES — Parties not known on synchronizer">
+  **Message:** `Parties not known on synchronizer`
+
+  **Cause:** A party referenced in a transaction command has not been registered on the synchronizer. This typically happens when a party is created locally but the topology transaction has not yet propagated to the synchronizer.
+
+  **Resolution:**
+  1. Wait a few seconds for topology propagation to complete — this is usually transient.
+  2. If the error persists, confirm the party exists on your participant:
+     ```scala
+     participant.parties.list(filterParty = "alice")
+     ```
+  3. Check that the party's topology transaction has been sequenced on the target synchronizer:
+     ```scala
+     participant.topology.party_to_participant_mappings.list(filterParty = "alice")
+     ```
+  4. If the party is missing from the topology, re-enable it through the party management API or Canton Console.
+</Accordion>
+
+<Accordion title="PARTICIPANT_PRUNING_NOT_SUPPORTED_IN_COMMUNITY — Pruning not available">
+  **Message:** `Pruning is not supported in the community edition`
+
+  **Cause:** You are running Canton Community Edition. Pruning is only available in Canton Enterprise, which is required for Global Synchronizer validators.
+
+  **Resolution:** Upgrade to Canton Enterprise. All Global Synchronizer validators must run the Enterprise edition. Contact your deployment provider or Digital Asset support if you are unsure how to upgrade.
+</Accordion>
+
+<Accordion title="PARTICIPANT_TRAFFIC_BELOW_LIMIT — Insufficient traffic for submission">
+  **Message:** `Insufficient traffic for submission`
+
+  **Cause:** Your validator's sequencer traffic balance is too low to submit the transaction. The validator blocks submissions once the balance falls below the configured reserve threshold.
+
+  **Resolution:**
+  1. Check your traffic balance and top-up status in the validator app logs, searching for `TopupMemberTrafficTrigger`.
+  2. If automatic top-up is enabled but failing, look for `Insufficient funds` errors in the same log section — your Canton Coin balance may be too low.
+  3. If you want to rely only on free traffic, remove the `validatorTopupConfig` from your validator configuration.
+  4. See [Troubleshooting](/global-synchronizer/troubleshooting) for a detailed walkthrough of traffic issues.
+</Accordion>
+
+## Sequencer errors
+
+<Accordion title="SEQUENCER_REQUEST_REFUSED — Sequencer refused to sequence the request">
+  **Message:** `The sequencer refused to sequence the send request`
+
+  **Cause:** The sequencer rejected the message. Common reasons include:
+  - The sender is not registered on the synchronizer
+  - The message exceeds the maximum allowed size
+  - The sender's traffic balance is insufficient
+
+  **Resolution:**
+  1. Verify your validator is properly onboarded and appears in the network's participant list.
+  2. Check your traffic balance — see `PARTICIPANT_TRAFFIC_BELOW_LIMIT` above.
+  3. If the request is unusually large, consider splitting the transaction into smaller sub-transactions.
+</Accordion>
+
+<Accordion title="SEQUENCER_SUBSCRIPTION_LOST — Lost subscription to sequencer">
+  **Message:** `Lost subscription to sequencer`
+
+  **Cause:** The gRPC stream between your participant and the sequencer was interrupted. This can be caused by network instability, a sequencer restart, or a load balancer idle timeout.
+
+  **Resolution:**
+  1. The validator reconnects automatically in most cases — check whether the subscription was re-established within a minute or two.
+  2. If the subscription is not restored automatically, verify network connectivity to the sequencer endpoint:
+     ```bash
+     curl -v https://sequencer.example.com/health
+     ```
+  3. Check that any load balancer or proxy between your validator and the sequencer is configured with a long enough idle timeout for gRPC streaming connections (typically 10 minutes or more).
+  4. If the problem persists, restart the validator application.
+</Accordion>
+
+<Accordion title="SEQUENCER_TOMBSTONED_MEMBER — Member has been tombstoned">
+  **Message:** `Member has been tombstoned`
+
+  **Cause:** Your validator was evicted from the synchronizer. This is typically caused by prolonged inactivity exceeding the 30-day pruning window, after which Super Validators disable the participant.
+
+  **Resolution:**
+  1. This error is not recoverable for the existing participant instance — reconnection attempts will continue to fail.
+  2. Contact your SV sponsor to understand why the eviction occurred.
+  3. If re-onboarding is approved, use the `validator_reonboard` workflow to provision a new validator and recover your Canton Coin balance.
+</Accordion>
+
+## Mediator errors
+
+<Accordion title="MEDIATOR_SAYS_TX_TIMED_OUT — Transaction timed out waiting for confirmations">
+  **Message:** `Rejected transaction as the mediator did not receive sufficient confirmations within the expected timeframe`
+
+  **Cause:** One or more parties failed to confirm the transaction before the mediator's timeout. The `unresponsiveParties` field in the error context identifies which parties did not respond.
+
+  **Resolution:**
+  1. Identify the unresponsive party from the error context.
+  2. If the unresponsive party is yours, check your validator's health and database performance — slow database queries can cause confirmation delays:
+     ```scala
+     participant.health.status
+     ```
+  3. Check your validator's traffic balance — a participant with insufficient traffic cannot send confirmations.
+  4. If the unresponsive party is a counterparty, contact their operator to check their validator's health.
+</Accordion>
+
+<Accordion title="MEDIATOR_INVALID_MESSAGE — Mediator received an invalid message">
+  **Message:** `The mediator received an invalid message`
+
+  **Cause:** A protocol-level error caused the mediator to reject the message. This is most often caused by a protocol version mismatch between the sender and the mediator.
+
+  **Resolution:**
+  1. Verify your validator is running the Canton version that matches the current network. Check the [Version Compatibility Dashboard](/introduction).
+  2. If your version is behind, upgrade your validator to the required version.
+  3. If this error occurs after a recent upgrade, check whether any configuration migration steps were skipped.
+</Accordion>
+
+## ACS commitment errors
+
+<Accordion title="ACS_COMMITMENT_MISMATCH — Active Contract Set mismatch detected">
+  **Message:** `ACS commitment mismatch detected`
+
+  **Cause:** Your validator's Active Contract Set does not match the commitment expected by the synchronizer. This is a serious consistency issue that indicates your participant's ledger state may be corrupted or incomplete.
+
+  **Resolution:**
+
+  <Warning>
+    An ACS commitment mismatch requires careful investigation. Do not attempt automated restarts — collect full diagnostic information first.
+  </Warning>
+
+  1. Immediately capture your validator's full logs from the past 24 hours.
+  2. Check for database errors or disk space issues in the logs around the time the mismatch was first detected.
+  3. Do not prune or modify the database while investigating.
+  4. Contact [da-support@digitalasset.com](mailto:da-support@digitalasset.com) with your logs and the specific commitment IDs mentioned in the error.
+</Accordion>
+
+<Accordion title="ACS_COMMITMENT_DEGRADATION — ACS commitment computation degraded">
+  **Message:** `ACS commitment computation is degraded`
+
+  **Cause:** The commitment computation could not complete within its time budget, usually because the database is under heavy load or the connection pool is saturated.
+
+  **Resolution:**
+  1. Check database CPU, IOPS, and active connection counts.
+  2. Verify that pruning is enabled and running — large, unpruned tables significantly slow down commitment computation:
+     ```scala
+     // Check pruning status
+     participant.pruning.find_safe_offset()
+     ```
+  3. If the database is undersized for your transaction volume, increase IOPS allocation.
+  4. This error is a warning rather than a hard failure — if it clears on its own, monitor for recurrence.
+</Accordion>
+
+## General errors
+
+<Accordion title="GENERIC_CONFIG_ERROR — Cannot convert configuration">
+  **Message:** `Cannot convert configuration`
+
+  **Cause:** A configuration value is missing, empty, or has the wrong type. The error message includes the specific configuration path that failed to parse.
+
+  **Resolution:**
+  1. Read the full error message to identify the specific configuration key.
+  2. Check that key in your configuration files and environment variables.
+  3. For Helm deployments, run `helm get values -n <namespace> <chart>` to verify the deployed values match your intent.
+  4. Refer to the configuration reference for the expected type and format of the failing key.
+</Accordion>
+
+<Accordion title="DB_STORAGE_DEGRADATION — Database storage is degraded">
+  **Message:** `Database storage is degraded`
+
+  **Cause:** Database queries are taking longer than the configured threshold. The database connection pool may be saturated, disk IOPS may be insufficient, or tables may be too large due to missing pruning.
+
+  **Resolution:**
+  1. Check database disk space and I/O utilization.
+  2. Verify the active query count — if the pool is saturated, queries queue and latency spikes.
+  3. Ensure database pruning is configured and running. Large tables from unpruned data are a common cause of gradual performance degradation.
+  4. If the issue is sustained, increase the database's IOPS allocation or upgrade to a larger instance.
+</Accordion>
+
+<Accordion title="PACKAGE_SELECTION_FAILED — No package found for module">
+  **Message:** `No package found for module`
+
+  **Cause:** The Daml package required for a transaction is either not uploaded to one of the involved participants or not vetted on the synchronizer.
+
+  **Resolution:**
+  1. Identify which package and participant are missing it from the error context.
+  2. Upload and vet the DAR on your participant:
+     ```scala
+     // Upload the DAR
+     participant.dars.upload("path/to/application.dar")
+
+     // Vet the packages on the synchronizer
+     participant.topology.vetted_packages.authorize(
+       ops = TopologyChangeOp.Add,
+       participant = participant.id,
+       packageIds = participant.dars.list(filterName = "application").flatMap(_.packageIds)
+     )
+     ```
+  3. Coordinate with counterparty operators to ensure they have uploaded and vetted the same package on their validators.
+</Accordion>
+
+## Getting additional help
+
+If the error you are seeing is not listed here or the resolution steps do not resolve your issue, contact support at [da-support@digitalasset.com](mailto:da-support@digitalasset.com). Include your Canton Network version, the full error message with trace ID, and relevant log excerpts from the time window around the error.

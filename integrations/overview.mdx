@@ -1,0 +1,90 @@
+---
+title: "Canton Network Integrations Overview"
+sidebarTitle: "Overview"
+description: "Connect your applications to Canton Network wallets, exchanges, token standards, and ecosystem services using purpose-built SDKs and APIs."
+---
+
+Canton Network integrations give you everything you need to connect your application to its broader ecosystem — from managing Canton Coin balances to building token-standard-compliant transfers and plugging into exchange liquidity. Because Canton's privacy model differs fundamentally from public blockchains, integrations here work differently too: balances, transactions, and token holdings are private by default and visible only to the parties explicitly authorised to see them.
+
+## What you can integrate
+
+<CardGroup cols={2}>
+
+<Card title="Wallets" icon="wallet" href="/integrations/wallet/guidance">
+  Add Canton Coin management to your application using the Wallet SDK, or implement support as a wallet provider.
+</Card>
+
+<Card title="Exchanges" icon="building-columns" href="/integrations/wallet/exchange-integration">
+  Build deposit and withdrawal workflows for Canton Network Token Standard compliant assets.
+</Card>
+
+<Card title="dApps" icon="browser" href="/integrations/dapp-sdk/overview">
+  Use the dApp SDK to connect your frontend to a user's wallet, list accounts, and submit signed transactions.
+</Card>
+
+<Card title="Wallet Gateway" icon="server" href="/integrations/wallet-gateway/overview">
+  Deploy a hosted gateway that bridges browser-based dApps to validator-backed wallets via the CIP-103 API.
+</Card>
+
+</CardGroup>
+
+## How Canton integrations differ from other blockchains
+
+Canton's architecture is built around a **need-to-know** privacy model. This has direct consequences for how integrations behave.
+
+| Property | Other blockchains | Canton Network |
+|---|---|---|
+| **Balances** | Publicly visible on-chain | Private — visible only to authorised parties |
+| **Transaction history** | Any block explorer can show it | Your node shows only transactions where you are a stakeholder |
+| **Token holdings** | Readable by anyone | Visible only to the holder and authorised observers |
+| **Explorers** | Show all network activity | Show only your activity |
+
+<Note>
+Unlike Ethereum explorers that display every transaction on the network, Canton explorers show only transactions where you are a stakeholder. This is an intentional privacy guarantee, not a limitation.
+</Note>
+
+## Integration categories
+
+### For developers
+
+<CardGroup cols={2}>
+
+<Card title="Wallet Integration" icon="code" href="/integrations/wallet/guidance">
+  Onboard external parties, read ledger data, sign transactions, and support Canton Coin and USDCx.
+</Card>
+
+<Card title="Exchange Integration" icon="arrows-rotate" href="/integrations/wallet/exchange-integration">
+  Automate deposits, withdrawals, and token onboarding for Canton Network token-standard assets.
+</Card>
+
+<Card title="dApp SDK" icon="puzzle-piece" href="/integrations/dapp-sdk/overview">
+  Connect your browser-based dApp to a wallet using a high-level TypeScript SDK.
+</Card>
+
+<Card title="Wallet Gateway" icon="gateway" href="/integrations/wallet-gateway/overview">
+  Run a server-side gateway to bridge dApps to Canton validator nodes.
+</Card>
+
+</CardGroup>
+
+### Token standards
+
+Canton uses the [CIP-0056 Token Standard](https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0056/cip-0056.md) for interoperable tokens. Any wallet or exchange that implements CIP-0056 can hold, transfer, and display Canton Network tokens — including Canton Coin (CC) and USDCx — without custom per-token code.
+
+<Card title="Token Standard Deep Dive" icon="coins" href="/integrations/overview">
+  Learn how to implement CIP-0056 compliant tokens and interact with existing ones.
+</Card>
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Integration Patterns" icon="map" href="/integrations/integration-patterns">
+  Explore common architectural patterns for Canton integrations.
+</Card>
+
+<Card title="Ecosystem" icon="globe" href="/integrations/ecosystem">
+  Discover the validators, applications, and tooling that make up Canton Network.
+</Card>
+
+</CardGroup>

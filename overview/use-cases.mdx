@@ -1,0 +1,191 @@
+---
+title: "Canton Use Cases"
+sidebarTitle: "Use Cases"
+description: "Key use cases where Canton's privacy model enables solutions not feasible on traditional blockchains: DvP, tokenization, and multi-party workflows."
+---
+
+Canton's architecture enables use cases that cannot be built on traditional public blockchains. The common thread across all of them is the same: multiple parties need to share a state of truth without sharing full visibility into each other's data. This page walks through the most important patterns and explains why Canton fits.
+
+## Delivery vs. payment (DvP)
+
+Atomic delivery versus payment is the canonical demonstration of Canton's capabilities.
+
+### The scenario
+
+Alice wants to buy a tokenized asset from Bob, paying with a tokenized cash instrument. The settlement must be:
+
+- **Atomic** — either both legs complete or neither does
+- **Private** — observers should not see the counterparties or the price
+
+### Why traditional blockchains struggle
+
+On a public blockchain, doing this in two transactions creates settlement risk (one leg could complete without the other). Doing it atomically means all observers see all legs — the price, the parties, and the asset.
+
+### How Canton handles it
+
+Canton executes the entire exchange in a single atomic transaction with sub-transaction privacy:
+
+```mermaid
+flowchart TB
+    subgraph TX[Atomic DvP Transaction]
+        direction LR
+        L1[Leg 1: Alice → Bob<br>Cash payment]
+        L2[Leg 2: Bob → Alice<br>Asset delivery]
+    end
+
+    subgraph Views[What each party sees]
+        VA["Alice's view<br>- Paid Bob<br>- Received asset"]
+        VB["Bob's view<br>- Received cash<br>- Transferred asset"]
+    end
+
+    TX --> Views
+```
+
+| Party | Sees | Does not see |
+|-------|------|--------------|
+| **Alice** | Both legs — she is the buyer | Nothing hidden |
+| **Bob** | Both legs — he is the seller | Nothing hidden |
+| **Third party** | Nothing | Everything about this trade |
+
+<Note>
+  Full sub-transaction privacy applies when both legs settle on private synchronizers. Transactions that involve Canton Coin on the Global Synchronizer are visible to the Super Validators that operate it.
+</Note>
+
+## Tokenized securities
+
+Issue and trade regulated securities with compliance built into the contract model.
+
+### Requirements
+
+- The issuer controls who can hold the security
+- A regulator has audit visibility without data being public
+- Trades are private between buyer and seller
+- Corporate actions affect all holders without exposing individual holdings
+
+### How Canton fits
+
+You model the security as a Daml template with the issuer as a signatory and the regulator as an observer. The regulator sees all holdings for compliance purposes without that data being broadcast publicly. The issuer must approve all transfers, ensuring only eligible parties can hold the security. Individual trades remain private between the counterparties while remaining auditable to the regulator.
+
+## Cross-border payments
+
+Move value across jurisdictions while respecting each country's data sovereignty rules.
+
+### The challenge
+
+- The sender's bank operates in Country A with data localization requirements
+- The receiver's bank is in Country B with different rules
+- Neither regulator should see the other jurisdiction's customer data
+
+### Canton's approach
+
+Each jurisdiction's data stays with validators deployed in that jurisdiction:
+
+```mermaid
+flowchart LR
+    subgraph CountryA[Country A]
+        SenderBank[Sender's Bank<br>Validator A]
+        RegA[Regulator A<br>Observer]
+    end
+
+    subgraph CountryB[Country B]
+        ReceiverBank[Receiver's Bank<br>Validator B]
+        RegB[Regulator B<br>Observer]
+    end
+
+    SenderBank <--> |Atomic settlement<br>via synchronizer| ReceiverBank
+
+    RegA --> |Sees sender details| SenderBank
+    RegB --> |Sees receiver details| ReceiverBank
+```
+
+Settlement is atomic across the synchronizer. Regulator A sees only Country A data. Regulator B sees only Country B data. Neither validator replicates the other's state.
+
+## Syndicated loan management
+
+Multiple banks participate in the same loan without seeing each other's positions or negotiated terms.
+
+### The scenario
+
+In syndicated lending:
+- Multiple banks hold portions of the same loan
+- Each bank's position and terms are confidential
+- The agent bank coordinates payments and communications
+- The borrower interacts with the group as a whole
+
+On a public system, all syndicate members would see all positions, defeating the confidentiality requirements.
+
+### Canton's approach
+
+```mermaid
+flowchart TB
+    subgraph Loan[Syndicated Loan Structure]
+        Agent[Agent Bank<br>Coordinates]
+        B1[Bank A<br>$100M position]
+        B2[Bank B<br>$75M position]
+        B3[Bank C<br>$50M position]
+        Borrower[Borrower]
+    end
+
+    Borrower --> Agent
+    Agent --> B1
+    Agent --> B2
+    Agent --> B3
+```
+
+Each bank sees its own position, the payments flowing through it, and the agent's coordination for its slice. Bank A does not see Bank B's position, terms, or the total syndicate size — unless the agent explicitly shares that information.
+
+## Supply chain finance
+
+Track goods and payments across multiple parties without exposing commercial relationships upstream or downstream.
+
+### Privacy requirements
+
+- The manufacturer should not see the retailer's purchase price
+- The retailer should not see the manufacturing cost
+- Each financier sees only their debtor's portion
+- Logistics providers see shipping information but not financial terms
+
+### Canton's approach
+
+Canton's privacy operates at the contract level — observers see entire contracts, not individual fields. To give different parties access to different information, you design separate contracts for each audience.
+
+A single atomic transaction can create both a shipping contract (visible to the logistics provider) and a financing contract (visible to the financier). The shipper and receiver are signatories on both and see everything. Downstream participants never see upstream pricing because those contracts have different stakeholders entirely.
+
+This pattern — separating data by audience into distinct contracts — is how Canton achieves fine-grained privacy while maintaining atomicity.
+
+## When Canton fits
+
+<CardGroup cols={2}>
+  <Card title="Multi-party coordination" icon="people-group">
+    Native multi-party contracts with explicit authorization — no external coordination layer needed.
+  </Card>
+  <Card title="Confidential execution" icon="lock">
+    Sub-transaction privacy by design, not as an add-on layer.
+  </Card>
+  <Card title="Regulatory compliance" icon="scale-balanced">
+    Selective disclosure to authorized parties; data stays where it belongs.
+  </Card>
+  <Card title="Atomic settlement" icon="check-double">
+    All-or-nothing execution across parties with no settlement risk.
+  </Card>
+</CardGroup>
+
+## When Canton may not fit
+
+| Requirement | Consideration |
+|-------------|---------------|
+| **Fully public applications** | If transparency is the feature, not a limitation — public governance, open auctions — a traditional public chain may be a better fit |
+| **EVM compatibility** | Canton does not natively interoperate with Ethereum smart contracts |
+| **Anonymous participation** | Canton parties have identity; truly anonymous systems need a different approach |
+| **Simple single-party apps** | Blockchain overhead may not be justified |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts" icon="book" href="/core-concepts">
+    Understand the building blocks: parties, validators, synchronizers, and templates.
+  </Card>
+  <Card title="Start building" icon="code" href="/quickstart">
+    Begin your development journey with the 15-minute quickstart.
+  </Card>
+</CardGroup>

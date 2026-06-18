@@ -1,0 +1,200 @@
+---
+title: "Troubleshooting Canton Validator Node Issues"
+sidebarTitle: "Troubleshooting"
+description: "Systematic methodology for diagnosing Canton Network validator issues using logs, configuration review, and common error pattern resolution."
+---
+
+When something goes wrong on your validator node, a structured approach gets you to a resolution faster than random investigation. This guide covers where to find logs, how to collect the information needed to diagnose a problem, and how to resolve the most common issues validators encounter. For console access during debugging, see the [Canton Console Overview](/global-synchronizer/console/overview).
+
+## Where to find logs
+
+### Local deployments
+
+When you run a validator locally (e.g., with Docker Compose), logs are written to:
+
+- `log/canton_network.log` — Splice application logs (validator app, wallet app, scan app)
+- `log/canton.log` — Canton participant logs
+
+The default log level is `DEBUG`. You can raise it to reduce noise or lower it to get more detail:
+
+```bash
+splice-node --config "${OUTPUT_CONFIG}" --log-level-canton=INFO
+```
+
+### Kubernetes deployments
+
+In Kubernetes, set up a log collector to capture at least 24 hours of logs — pod restarts can wipe recent output. To view logs without a collector:
+
+```bash
+# Logs for a specific pod
+kubectl logs <pod-name> -n <namespace>
+
+# Logs for all pods with a given label
+kubectl logs -l app=<app-name> -n <namespace> --tail=-1
+
+# Detailed pod status and recent events
+kubectl describe pod <pod-name>
+```
+
+<Tip>
+  Use [lnav](https://lnav.org) to read and filter Canton log files locally. The Splice repository includes an lnav configuration for Canton and CometBFT logs at [`TESTING.md#setting-up-lnav`](https://github.com/canton-network/splice/blob/main/TESTING.md#setting-up-lnav-to-inspect-canton-and-cometbft-logs).
+</Tip>
+
+## Collecting diagnostic information
+
+Before investigating or escalating an issue, collect the following:
+
+<Steps>
+  <Step title="Capture your configuration">
+    Collect all configuration files relevant to the issue:
+    - Application config files (for local deployments)
+    - Helm values: `helm get values -n <namespace> <chartname>`
+    - Environment variables (for Docker deployments without Helm)
+
+    Include the Canton Network version you are running and which network environment (DevNet, TestNet, or MainNet).
+  </Step>
+  <Step title="Export logs from the relevant time window">
+    Capture logs spanning at least 10 minutes before and after the issue occurred. If you see a specific error, record the exact timestamp and any trace IDs in the log message — these let you correlate events across log files.
+  </Step>
+  <Step title="Check node health via Canton Console">
+    If the node is still running, open a Canton Console session and collect health status:
+
+    ```scala
+    // Node health and synchronizer connection status
+    participant.health.status
+
+    // All connected synchronizers
+    participant.synchronizers.list_connected()
+
+    // Participant and party IDs for cross-referencing
+    participant.id
+    participant.parties.list()
+    ```
+  </Step>
+  <Step title="Capture web UI network traces (for UI issues)">
+    If the issue involves a web UI, capture a browser HAR file:
+    1. Open browser DevTools (F12 or Ctrl+Shift+I).
+    2. Go to the **Network** tab and enable **Preserve log**.
+    3. Reproduce the issue.
+    4. Right-click and select **Save all as HAR**.
+
+    Repeat with the **Console** tab open to capture JavaScript errors.
+  </Step>
+</Steps>
+
+## Common error patterns and resolutions
+
+### Traffic balance below reserved amount
+
+**Symptom:** Transactions fail and you see log messages similar to:
+```text
+Validator app is blocking transactions: traffic balance below reserved amount
+```
+
+**Cause:** Your validator's traffic balance has dropped below the configured reserve threshold. The validator deliberately blocks non-essential transactions to ensure it always has enough traffic to purchase a top-up.
+
+**Resolution:**
+- Check the `TopupMemberTrafficTrigger` logs for the reason the most recent top-up failed.
+- If your wallet has sufficient Canton Coin, the next top-up attempt should resolve this automatically.
+- If you do not want automatic top-ups, remove the `validatorTopupConfig` from your validator configuration to rely only on free traffic allocation.
+
+---
+
+### Insufficient funds to buy configured traffic
+
+**Symptom:** Logs show:
+```text
+Insufficient funds to buy configured traffic amount
+```
+
+**Cause:** The validator app tried to purchase traffic but the validator operator's wallet does not have enough Canton Coin to cover the purchase.
+
+**Resolution:**
+- This is common on TestNet and MainNet for newly onboarded nodes, which start with a zero balance and accumulate Canton Coin through liveness rewards over time.
+- Wait for liveness rewards to accumulate, or ask an existing node operator to transfer Canton Coin to your validator operator party.
+- If you do not need purchased traffic, remove the `validatorTopupConfig` to disable auto-purchase and rely on free traffic only.
+
+---
+
+### "Gave up getting app version" error
+
+**Symptom:** Logs show:
+```text
+Gave up getting app version from https://scan.example.com/api/sv
+```
+
+**Cause:** You passed a scan URL where an SV URL was expected, or vice versa. Note the mismatch — a `scan.` prefix with an `/api/sv` path.
+
+**Resolution:**
+- In Docker Compose setups, verify the URL passed to the `-s` flag. It should be your SV sponsor's URL, not the scan URL.
+- In Helm deployments, check the `svSponsorAddress` value in your validator Helm values.
+- Confirm the correct URL format with your SV sponsor.
+
+---
+
+### UNAUTHENTICATED errors in validator, SV, or scan app
+
+**Symptom:** Logs in the validator, SV, or scan app show:
+```text
+UNAUTHENTICATED: ...
+```
+
+**Cause:** The application cannot authenticate to the participant node. The JWT token being used is invalid, expired, or not authorized for the requested operation.
+
+**Resolution:**
+- Check the participant logs for the specific reason the authentication failed — the participant logs contain more detail than the application logs.
+- Verify that the token's audience, issuer, and expiry are correct for your participant configuration.
+- Regenerate the token and update the application configuration if necessary.
+
+---
+
+### Node has identity X but identifier Y was expected
+
+**Symptom:** Validator or SV app logs show:
+```text
+Node has identity X, but identifier Y was expected
+```
+
+**Cause:** The identifier used by your participant (or sequencer/mediator for SV nodes) was changed after the node was initialized. For validators, the node identifier defaults to your `validatorPartyHint`, so changing that value also triggers this error.
+
+**Resolution:**
+
+<Warning>
+  If you drop the node's database to resolve this error, **all data on that node is permanently deleted**. Only do this on fresh nodes that have never successfully initialized and have no valuable state.
+</Warning>
+
+- **For a new node:** Reset the node by dropping the participant's database (and for SV nodes, also the sequencer, mediator, and app databases). Bring the node back up and let it reinitialize with the correct identifier.
+- **For an existing node:** Change the identifier configuration back to the value that was set when the node first initialized. Do not change node identifiers after initialization.
+
+---
+
+### MemberDisabled error when connecting to sequencer
+
+**Symptom:** Participant logs show:
+```text
+MemberDisabled: member PAR::myValidator::... has been disabled
+```
+
+**Cause:** Your validator has been offline for longer than the 30-day sequencer pruning window. Super Validators disable participants that have been inactive beyond this threshold. All reconnection attempts fail with this error.
+
+**Resolution:** You cannot recover the participant's existing state. To restore your Canton Coin balance, spin up a new node using the `validator_reonboard` workflow. Contact your SV sponsor to initiate re-onboarding.
+
+## Escalating to support
+
+If you cannot resolve the issue using this guide, collect the diagnostic information from the steps above and contact [da-support@digitalasset.com](mailto:da-support@digitalasset.com). Include:
+
+- Canton Network version and target environment (DevNet / TestNet / MainNet)
+- Configuration files (with secrets redacted)
+- Relevant log excerpts with timestamps and trace IDs
+- A description of what you were doing when the issue occurred and what you expected to happen
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Error Code Reference" icon="triangle-exclamation" href="/global-synchronizer/error-codes">
+    Look up specific Canton error codes and their recommended resolutions.
+  </Card>
+  <Card title="Canton Console" icon="terminal" href="/global-synchronizer/console/overview">
+    Access the Canton Console for live node inspection and repair operations.
+  </Card>
+</CardGroup>

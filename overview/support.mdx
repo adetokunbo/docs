@@ -1,0 +1,153 @@
+---
+title: "Support Channels"
+sidebarTitle: "Support"
+description: "Where to get help with Canton Network: Slack channels, the community forum, GitHub repositories, mailing lists, and office hours."
+---
+
+Multiple support channels are available depending on your question, your relationship with the network, and how quickly you need a response. This page lists all of them and explains what each one is best for.
+
+## Community support
+
+These channels are open to everyone building on Canton Network.
+
+### Slack
+
+The primary channel for real-time discussion and quick questions.
+
+| Channel | Best for |
+|---------|---------|
+| **#gsf-global-synchronizer-appdev** | Application development questions |
+| **#validator-operations** | Validator operational discussions |
+| **#validator-operations-onboarding** | New validator onboarding help |
+| **#gsf-outreach** | Community news and announcements |
+
+<Tip>
+  Search the channel history before posting — many common questions have already been answered.
+</Tip>
+
+### Community forum
+
+For longer-form technical discussions that benefit from detailed answers and that should be discoverable by future developers.
+
+**URL:** [forum.canton.network](https://forum.canton.network/)
+
+Best for:
+- Questions that require detailed technical explanations
+- Topics that would help others who search for the same issue later
+- Discussions that span multiple days or require back-and-forth
+
+### GitHub
+
+For bug reports, feature requests, and issues directly tied to source code.
+
+| Repository | Purpose |
+|------------|---------|
+| [canton-network/splice](https://github.com/canton-network/splice) | Splice applications — Canton Coin, wallet, governance |
+| [digital-asset/cn-quickstart](https://github.com/digital-asset/cn-quickstart) | Canton Network quickstart issues |
+| [digital-asset/daml](https://github.com/digital-asset/daml) | Daml language and SDK |
+| [global-synchronizer-foundation/cips](https://github.com/global-synchronizer-foundation/cips) | Canton Improvement Proposals |
+
+## Self-service resources
+
+Before posting a question, check these resources first:
+
+| Resource | Content |
+|----------|---------|
+| **This documentation** | Architecture, APIs, tutorials, and reference |
+| **Release notes** | What changed in each version |
+| **Glossary** | Canton-specific terminology |
+| **[canton.foundation](https://canton.foundation)** | Governance, Super Validator list, featured apps |
+
+## Mailing lists
+
+Subscribe to stay informed about network changes and governance activity.
+
+**URL:** [lists.sync.global](https://lists.sync.global)
+
+| List | Content |
+|------|---------|
+| **Announcements** | Network announcements, scheduled upgrades |
+| **Improvements** | Feature updates and changes |
+| **Tokenomics** | Economic parameter updates and CIP activity |
+
+## Office hours
+
+The Canton Network community holds regular office hours for:
+- New developer onboarding and orientation
+- Technical deep dives on specific topics
+- Open Q&A sessions
+
+Check [canton.network](https://canton.network) for scheduled events and how to join.
+
+## Writing effective support requests
+
+A well-structured request gets a faster, better answer. Use these templates as a starting point.
+
+### For development issues
+
+Include:
+- Daml and Canton SDK version
+- A minimal code snippet or reproduction case
+- The full error message and stack trace
+- What you expected to happen vs. what actually happened
+
+### For operational issues
+
+```
+Environment:
+- Network: [DevNet / TestNet / MainNet]
+- Splice Version: [e.g., 0.5.4]
+- Canton Version: [e.g., 3.4.x]
+- Deployment: [Docker Compose / Kubernetes]
+- Cloud Provider: [AWS / GCP / Azure / On-prem]
+
+Issue:
+[Clear description of the problem]
+
+Expected Behavior:
+[What should happen]
+
+Actual Behavior:
+[What actually happens]
+
+Steps to Reproduce:
+1. ...
+2. ...
+
+Relevant Logs:
+[Sanitized logs — remove secrets and keys before sharing]
+
+Additional Context:
+[Any other relevant information]
+```
+
+<Warning>
+  Always sanitize logs before sharing — remove private keys, JWT tokens, passwords, and any other sensitive credentials before posting to any public channel.
+</Warning>
+
+## What information to include
+
+| Type of issue | Key information |
+|---------------|----------------|
+| **Smart contract bug** | Template name, Daml version, error from Canton Console |
+| **Ledger API error** | HTTP status code, full error response body, SDK version |
+| **Validator connectivity** | Validator ID, network environment, Splice version, error logs |
+| **Transaction failure** | Transaction ID (if available), error code, command details |
+| **Performance** | Request volume, transaction sizes, infrastructure specs |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Glossary" icon="book" href="/overview/glossary">
+    Look up Canton-specific terminology before asking.
+  </Card>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    Understand the network environments and access requirements.
+  </Card>
+  <Card title="Core concepts" icon="diagram-project" href="/core-concepts">
+    Build a solid mental model of how Canton works.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get a working Canton application running locally.
+  </Card>
+</CardGroup>

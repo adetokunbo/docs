@@ -1,0 +1,160 @@
+---
+title: "Using the Canton Wallet Gateway"
+sidebarTitle: "Usage"
+description: "Understand the Wallet Gateway web UI, User API, and dApp API, and learn which interface to use for end users, automation, and dApp frontends."
+---
+
+The Canton Wallet Gateway exposes three interfaces for different audiences and purposes. This page describes each interface, outlines the most common workflows, and explains when to use which approach.
+
+## Interfaces at a glance
+
+| Interface | Who uses it | What it does |
+|---|---|---|
+| **Web UI** (browser) | End users | Manage wallets, approve transactions, change settings |
+| **User API** (`/api/v0/user`) | Automation scripts, custom UIs | Drive wallet and session management programmatically |
+| **dApp API** (`/api/v0/dapp`) | Browser dApps via dApp SDK | Connect wallets, list accounts, prepare and execute transactions |
+
+---
+
+## Web UI
+
+The Gateway serves a web interface at its root URL (e.g. `http://localhost:3030`). Users interact with this UI to manage their wallets and approve incoming transactions from dApps.
+
+### Pages
+
+| Path | Purpose |
+|---|---|
+| `/login` | Choose a network and identity provider, complete OAuth or self-signed login. Unauthenticated users are redirected here automatically. |
+| `/wallets` | List wallets, create new wallets (choose network, signing provider, and party hint), set the primary wallet, and remove wallets. Default landing page after login. |
+| `/transactions` | Browse prepared, signed, and executed transactions with status details. |
+| `/approve` | Shown when a dApp calls `prepareExecute`. The user reviews the transaction and either signs or rejects it. |
+| `/settings` | Manage networks and IDPs, view active sessions, and see Gateway version info. |
+| `/callback` | Internal — handles OAuth redirect after login. |
+
+### Logout
+
+Users log out via the layout logout control. Logout clears local auth state, calls `removeSession`, and redirects to `/login`. If the UI was opened as a popup for a dApp approval flow, it closes the window instead.
+
+---
+
+## Choosing between the User API and Web UI
+
+Use the **Web UI** when:
+- You are building a workflow for end users — they log in, manage wallets, and approve dApp requests with no code required.
+
+Use the **User API** when:
+- You need to automate wallet setup from a script or CI pipeline.
+- You are building a custom wallet UI embedded in your own application.
+- You need programmatic control over sessions, networks, IDPs, or wallet operations.
+
+Use the **dApp API** (via the dApp SDK) when:
+- You are building a browser-based dApp that needs to connect to a user's wallet, list their accounts, or submit transactions for signing.
+
+---
+
+## Common workflows
+
+### 1. A user sets up a wallet
+
+<Steps>
+  <Step title="Login">
+    The user opens the web UI and navigates to `/login`. They select their network and identity provider, then complete the OAuth flow.
+  </Step>
+  <Step title="Create a wallet">
+    On the `/wallets` page, the user creates a new wallet by selecting a network, choosing a signing provider, and providing a party hint. The Gateway onboards an external Canton party on their behalf.
+  </Step>
+  <Step title="Set primary">
+    The user sets one wallet as primary. This wallet's party ID is returned to dApps by `getPrimaryAccount()`.
+  </Step>
+</Steps>
+
+### 2. A dApp connects and sends a transaction
+
+<Steps>
+  <Step title="Connect">
+    Your dApp calls `sdk.connect()`. If the user has no active session, they are redirected to the Gateway's login page and then returned to your dApp.
+  </Step>
+  <Step title="List accounts">
+    Your dApp calls `sdk.listAccounts()` to retrieve the user's available parties.
+  </Step>
+  <Step title="Prepare and execute">
+    Your dApp calls `sdk.prepareExecute(commands)`. The Gateway opens the `/approve` page, where the user reviews the transaction payload before signing.
+  </Step>
+  <Step title="Receive confirmation">
+    Your dApp subscribes to `sdk.onTxChanged()`. Once the transaction is executed, you receive the `updateId` for confirmation.
+  </Step>
+</Steps>
+
+### 3. A user inspects their activity
+
+- The user opens `/transactions` to see all transactions — pending, signed, and executed.
+- The user opens `/wallets` to add or remove wallets, or to change the primary wallet.
+- The user opens `/settings` to update networks, IDPs, or review active sessions.
+
+### 4. Automated wallet setup via the User API
+
+<Steps>
+  <Step title="Create a session">
+    Your script calls `addSession()` on the User API and authenticates via your OAuth flow to get a valid JWT.
+  </Step>
+  <Step title="Configure networks and IDPs">
+    Call `listNetworks()` and `listIdps()` to check what is available, then call the appropriate endpoints to add or modify configurations.
+  </Step>
+  <Step title="Create a wallet">
+    Call `createWallet()` with the desired network and signing provider to provision a party for your user.
+  </Step>
+  <Step title="Use the wallet">
+    Call `listWallets()`, `sign()`, `execute()`, and other User API methods as needed for your automation.
+  </Step>
+</Steps>
+
+---
+
+## dApp API
+
+The dApp API is the interface your browser-based dApp communicates with through the [dApp SDK](/integrations/dapp-sdk/usage). You do not call it directly — the SDK handles all protocol-level communication.
+
+The dApp API implements [CIP-103](https://github.com/canton-foundation/cips/blob/main/cip-0103/cip-0103.md) over HTTP and Server-Sent Events (SSE). It exposes the following operations through the SDK:
+
+| Operation | SDK method |
+|---|---|
+| Connect and authenticate | `sdk.connect()` |
+| Disconnect | `sdk.disconnect()` |
+| Get connection status | `sdk.status()` / `sdk.isConnected()` |
+| List accounts | `sdk.listAccounts()` |
+| Get primary account | `sdk.getPrimaryAccount()` |
+| Sign a message | `sdk.signMessage()` |
+| Prepare and execute a transaction | `sdk.prepareExecute()` |
+| Proxy Ledger API calls | `sdk.ledgerApi()` |
+
+See the [dApp SDK Usage guide](/integrations/dapp-sdk/usage) for code examples for each operation.
+
+---
+
+## Session handling
+
+A session is created when a user completes the login flow and is associated with their JWT. Sessions persist across browser restarts as long as the refresh token remains valid.
+
+- `sdk.init()` attempts to restore the most recent session silently — without showing the wallet picker.
+- If the session has expired, the next call to a protected method will redirect the user to `/login`.
+- Users can view and revoke active sessions from the `/settings` page.
+
+---
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Configuration" icon="sliders" href="/integrations/wallet-gateway/configuration">
+  Configure storage, auth methods, networks, and server settings.
+</Card>
+
+<Card title="Signing Providers" icon="key" href="/integrations/wallet-gateway/signing-providers">
+  Choose and configure how private keys are managed.
+</Card>
+
+<Card title="dApp SDK Usage" icon="code" href="/integrations/dapp-sdk/usage">
+  Build a dApp frontend that connects to the Gateway.
+</Card>
+
+</CardGroup>

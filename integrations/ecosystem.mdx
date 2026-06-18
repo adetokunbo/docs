@@ -1,0 +1,160 @@
+---
+title: "Canton Network Ecosystem Overview"
+sidebarTitle: "Ecosystem"
+description: "Explore the organizations, validators, applications, tools, and community resources that make up the Canton Network ecosystem."
+---
+
+The Canton Network ecosystem spans governance bodies, infrastructure operators, application developers, and end users. Understanding how these participants relate to each other helps you situate your own integration and identify the right partners and resources as you build.
+
+## Governance
+
+### Canton Foundation
+
+The [Canton Foundation](https://canton.foundation) is an independent, non-profit body under the Linux Foundation. It governs the Global Synchronizer — the shared infrastructure layer that connects all Canton Network participants.
+
+| Responsibility | Description |
+|---|---|
+| **Network policies** | Sets parameters, rules, and upgrade schedules |
+| **SV oversight** | Oversees the Super Validator set and their obligations |
+| **Ecosystem development** | Fosters network growth and developer adoption |
+| **Upgrade coordination** | Manages protocol upgrades across all participants |
+
+## Infrastructure
+
+### Super Validators
+
+Super Validators operate the Global Synchronizer itself. They run sequencer and mediator nodes, participate in governance votes, and sponsor new validators joining the network. The current SV set includes major financial institutions and technology providers.
+
+| Function | Description |
+|---|---|
+| **Sequencer operation** | Orders transactions across the network |
+| **Mediator operation** | Aggregates transaction confirmations |
+| **Governance voting** | Votes on network parameters and upgrades |
+| **Validator sponsorship** | Onboards new validator operators |
+
+### Validators
+
+Validators host parties and run participant nodes connected to the Global Synchronizer. Every party on Canton Network is hosted by at least one validator.
+
+| Type | Description |
+|---|---|
+| **Enterprise validators** | Run by organisations for their own parties and customers |
+| **Service providers** | Offer validator-as-a-service to third parties |
+| **Application operators** | Run validators as part of a specific application deployment |
+
+<Tip>
+As a wallet or exchange operator, you will need your own validator node — or a relationship with a node-as-a-service provider — to host your parties. See the [validator deployment docs](/global-synchronizer/deployment/onboarding) to get started.
+</Tip>
+
+## Applications
+
+### Splice reference applications
+
+[Splice](https://github.com/canton-network/splice) is the open-source project that provides reference implementations for core Canton Network applications.
+
+| Application | Purpose |
+|---|---|
+| **Canton Coin** | The native token implementation (Amulet) |
+| **Wallet** | User-facing wallet for CC management |
+| **Scan** | Network explorer — shows your transactions |
+| **Validator App** | Validator node management and monitoring |
+
+### Application categories on Canton
+
+| Category | Examples |
+|---|---|
+| **Financial services** | Trading, settlement, custody, repo |
+| **Asset tokenisation** | Securities, real estate, commodities |
+| **Supply chain** | Trade finance, logistics, provenance |
+| **Digital identity** | KYC, credential management |
+
+## Developer ecosystem
+
+### Tools and SDKs
+
+| Tool | Purpose |
+|---|---|
+| **Daml SDK** | Core toolkit for writing and testing smart contracts |
+| **Wallet SDK** | TypeScript SDK for external party management and token operations |
+| **dApp SDK** | Lightweight browser SDK for connecting frontends to wallets |
+| **PQS** | Participant Query Service — SQL access to ledger data |
+| **LocalNet** | Docker Compose environment for local development and testing |
+
+### Development resources
+
+| Resource | Description |
+|---|---|
+| **QuickStart** | [cn-quickstart](https://github.com/digital-asset/cn-quickstart) — an example application on LocalNet |
+| **Documentation** | This site and the Splice documentation |
+| **Community** | Slack channels for validators and developers |
+| **GitHub** | [Splice source code](https://github.com/canton-network/splice) |
+
+## Network statistics
+
+For current network activity, visit:
+
+- [Canton Network Explorer (Scan)](https://scan.sync.global) — your party's transaction history on MainNet
+- [Network Status](https://canton.foundation/sv-network-status/) — Super Validator health and participation
+
+## Getting involved
+
+### As a validator
+
+<Steps>
+  <Step title="Review requirements">
+    Read the [infrastructure requirements](/global-synchronizer/deployment/prerequisites) to understand what running a validator node entails.
+  </Step>
+  <Step title="Contact a Super Validator">
+    Reach out to a Super Validator via [canton.foundation](https://canton.foundation) to begin the sponsorship process.
+  </Step>
+  <Step title="Complete onboarding">
+    Follow the [validator onboarding process](/global-synchronizer/deployment/onboarding) to connect your node to the network.
+  </Step>
+  <Step title="Begin operations">
+    Run nodes on DevNet and TestNet before MainNet to build operational experience before upgrades arrive.
+  </Step>
+</Steps>
+
+### As a developer
+
+<Steps>
+  <Step title="Start with QuickStart">
+    Run the [cn-quickstart](https://github.com/digital-asset/cn-quickstart) application against LocalNet to see Canton in action.
+  </Step>
+  <Step title="Learn Daml">
+    Follow the [getting started path](/appdev/choose-your-path) to learn how to write smart contracts.
+  </Step>
+  <Step title="Build your integration">
+    Use the Wallet SDK, dApp SDK, or Wallet Gateway depending on your use case.
+  </Step>
+  <Step title="Join the community">
+    Connect with other developers on Slack and attend community events listed at [canton.network](https://canton.network).
+  </Step>
+</Steps>
+
+### As an institution
+
+If you are evaluating Canton Network for enterprise use, start at [canton.foundation](https://canton.foundation) to explore partnership opportunities and connect with the governance team.
+
+## Official channels
+
+| Channel | Purpose |
+|---|---|
+| [canton.network](https://canton.network) | Main website and event listings |
+| [canton.foundation](https://canton.foundation) | Governance, SV network, and validator info |
+| [GitHub — Splice](https://github.com/canton-network/splice) | Open-source reference implementations |
+| [scan.sync.global](https://scan.sync.global) | MainNet network explorer |
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Integration Patterns" icon="puzzle-piece" href="/integrations/integration-patterns">
+  Learn common integration architectural patterns.
+</Card>
+
+<Card title="Start Building" icon="code" href="/appdev/choose-your-path">
+  Begin developing on Canton Network with the Daml SDK.
+</Card>
+
+</CardGroup>

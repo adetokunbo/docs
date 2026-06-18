@@ -1,0 +1,173 @@
+---
+title: "Admin API Reference for Canton Node Management"
+sidebarTitle: "Admin API"
+description: "Use the Canton Admin API to allocate parties, upload DARs, manage keys, administer topology, and monitor node health from your application."
+---
+
+The Canton Admin API is a gRPC API exposed by every Canton node (participant, sequencer, mediator). It provides administrative operations that go beyond the Ledger API — managing keys, topology state, synchronizer connections, packages, users, pruning, and node health. Unlike the Ledger API, which handles command submission and transaction reads, the Admin API controls the node itself.
+
+<Warning>
+Never expose the Admin API publicly without proper security controls. It grants full administrative control over the node. Use TLS and restrict network access to trusted operators only.
+</Warning>
+
+## Admin API Services
+
+The Admin API splits across two layers: the **Ledger API admin services** and the **Canton-specific admin services**.
+
+### Ledger API Admin Services
+
+These services run on participant nodes alongside the Ledger API. They are defined in the `com.daml.ledger.api.v2.admin` package and include:
+
+- **`PartyManagementService`** — Allocate and list parties on the participant
+- **`PackageManagementService`** — Upload DAR files, list packages, check upload status
+- **`UserManagementService`** — Create and configure users with actAs/readAs rights
+- **`ConfigManagementService`** — Adjust participant runtime configuration
+- **`MeteringReportService`** — Retrieve metering data for billing and monitoring
+
+### Canton-Specific Admin Services
+
+Canton extends the standard admin services with operations specific to its architecture. Access these through the [Canton Console](/sdks/cli/canton-console) or direct gRPC calls:
+
+- **Key management** — Generate, import, export, and rotate signing and encryption keys. List keys by purpose and view key metadata.
+- **Topology management** — Inspect and modify topology state: party-to-participant mappings, namespace delegations, synchronizer trust certificates, and package vetting. Topology transactions are how Canton nodes discover each other's capabilities.
+- **Synchronizer connectivity** — Connect participants to synchronizers, disconnect, reconnect, and list active connections. Manage synchronizer connection configurations and aliases.
+- **Node health and status** — Query running status, health, and node identity. Check initialization state and retrieve the node's unique identifier.
+- **Pruning** — Remove old ledger data below a safe pruning offset to manage storage.
+
+## Common Developer Operations
+
+While the Admin API is primarily an operator tool, application developers interact with it during development and testing for tasks the Ledger API does not cover.
+
+### Party Allocation
+
+Before your application can submit commands as a party, that party must exist on the participant. In production, operators handle this. During local development, allocate parties yourself:
+
+<Tabs>
+  <Tab title="Canton Console">
+    ```scala
+    val alice = participant.parties.allocate("Alice")
+    println(alice.party)
+    ```
+  </Tab>
+  <Tab title="JSON API">
+    ```bash
+    curl -X POST http://localhost:7575/v2/parties \
+      -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $TOKEN" \
+      -d '{ "partyIdHint": "Alice", "displayName": "Alice" }'
+    ```
+  </Tab>
+  <Tab title="gRPC">
+    Use `PartyManagementService.AllocateParty` with a `AllocatePartyRequest` containing `party_id_hint` and `display_name`.
+  </Tab>
+</Tabs>
+
+### DAR Uploads
+
+Your compiled Daml packages must be uploaded to the participant before contracts can be created from them.
+
+<Tabs>
+  <Tab title="Canton Console">
+    ```scala
+    participant.dars.upload("path/to/my-contracts-0.0.1.dar")
+    ```
+  </Tab>
+  <Tab title="curl">
+    ```bash
+    curl -X POST http://localhost:7575/v2/dars \
+      -H "Authorization: Bearer $TOKEN" \
+      -F "file=@my-contracts-0.0.1.dar"
+    ```
+  </Tab>
+  <Tab title="gRPC">
+    Use `PackageManagementService.UploadDarFile` with the DAR bytes as `dar_file` in the request.
+  </Tab>
+</Tabs>
+
+### User Management
+
+The Ledger API authorizes requests based on user rights (`actAs`, `readAs`, `executeAs`). Create and configure users to control which parties your application can operate as:
+
+<Tabs>
+  <Tab title="Canton Console">
+    ```scala
+    participant.ledger_api.users.create(
+      id = "my-app-user",
+      actAs = Set(alice.party),
+      readAs = Set(alice.party, bob.party)
+    )
+    ```
+  </Tab>
+  <Tab title="gRPC">
+    Use `UserManagementService.CreateUser` with a `User` message specifying `id`, `primary_party`, and a set of `Right` messages for actAs and readAs grants.
+  </Tab>
+</Tabs>
+
+### List Packages
+
+Check which DAR packages are loaded on the participant:
+
+<Tabs>
+  <Tab title="Canton Console">
+    ```scala
+    participant.packages.list()
+    ```
+  </Tab>
+  <Tab title="JSON API">
+    ```bash
+    curl http://localhost:7575/v2/packages \
+      -H "Authorization: Bearer $TOKEN"
+    ```
+  </Tab>
+  <Tab title="gRPC">
+    Use `PackageService.ListPackages` (no request parameters needed).
+  </Tab>
+</Tabs>
+
+## TLS Configuration
+
+For production deployments, use mutual TLS (mTLS) to authenticate both server and client:
+
+```hocon
+canton.participants.my-participant.ledger-api {
+  tls {
+    cert-chain-file   = "./tls/ledger-api.crt"
+    private-key-file  = "./tls/ledger-api.pem"
+    trust-collection-file = "./tls/root-ca.crt"
+    client-auth = {
+      type = require
+      admin-client {
+        cert-chain-file  = "./tls/admin-client.crt"
+        private-key-file = "./tls/admin-client.pem"
+      }
+    }
+  }
+}
+```
+
+## Sandbox Admin API
+
+The Sandbox Admin API is available at `localhost:6866` by default (when running `dpm sandbox`). In LocalNet, each validator exposes its Admin API on a dedicated port:
+
+| Validator | Admin API port |
+|---|---|
+| App User | `localhost:2902` |
+| App Provider | `localhost:3902` |
+| Super Validator | `localhost:4902` |
+
+## Related Pages
+
+<CardGroup cols={2}>
+  <Card title="Ledger API" href="/sdks/api/ledger-api">
+    gRPC API for submitting commands and reading transactions
+  </Card>
+  <Card title="JSON Ledger API" href="/sdks/api/json-api">
+    HTTP/REST wrapper for the Ledger API
+  </Card>
+  <Card title="Splice APIs" href="/sdks/api/splice-apis">
+    Scan, Validator, and SV REST APIs
+  </Card>
+  <Card title="Canton Console" href="/sdks/cli/canton-console">
+    Interactive Scala REPL for Admin API operations
+  </Card>
+</CardGroup>

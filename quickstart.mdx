@@ -1,0 +1,201 @@
+---
+title: "Canton Network Quickstart (15 Minutes)"
+sidebarTitle: "Quickstart"
+description: "Install the Daml SDK, run a local Canton sandbox, deploy your first smart contract, and query the ledger in 15 minutes."
+---
+
+This quickstart walks you through installing the Daml SDK, starting a local Canton environment (LocalNet), deploying a simple contract, and querying the ledger. You will have a working Canton application running locally in about 15 minutes.
+
+<Note>
+  This quickstart uses **LocalNet** — a fully local Canton environment that runs on your machine with no external network or Canton Coin required.
+</Note>
+
+## Prerequisites
+
+Before you start, make sure you have the following installed:
+
+- **Java 17 or 21** (LTS versions; required to run Canton nodes)
+- **Docker** (optional but recommended for the Canton sandbox)
+- A terminal and a text editor
+
+## Step 1: Install the Daml SDK
+
+The Daml SDK provides the compiler, sandbox, and tooling you need to build Canton applications.
+
+<Tabs>
+  <Tab title="macOS / Linux">
+    ```bash
+    curl -sSL https://get.daml.com/ | sh
+    ```
+
+    Add the SDK to your PATH by following the prompt at the end of installation, or add it manually:
+
+    ```bash
+    export PATH="$HOME/.daml/bin:$PATH"
+    ```
+  </Tab>
+  <Tab title="Windows">
+    Download the Windows installer from [docs.daml.com/getting-started/installation.html](https://docs.daml.com/getting-started/installation.html) and run it. The installer adds `daml` to your PATH automatically.
+  </Tab>
+</Tabs>
+
+Verify the installation:
+
+```bash
+daml version
+```
+
+You should see the SDK version printed to your terminal.
+
+## Step 2: Create a new Daml project
+
+The SDK includes a project scaffold that generates a working template.
+
+```bash
+daml new my-canton-app
+cd my-canton-app
+```
+
+This creates a project with a sample `Main.daml` file, a `daml.yaml` configuration file, and a test file.
+
+Take a look at the generated template:
+
+```haskell
+-- daml/Main.daml
+module Main where
+
+template Asset
+  with
+    issuer : Party
+    owner  : Party
+    name   : Text
+  where
+    signatory issuer, owner
+
+    choice Transfer : ContractId Asset
+      with newOwner : Party
+      controller owner
+      do
+        create this with owner = newOwner
+```
+
+This template defines an `Asset` contract with:
+
+- **`issuer`** and **`owner`** as signatories — both must authorize contract creation and both always see the contract
+- A **`Transfer`** choice controlled by the current owner — the owner can transfer the asset to a new party
+
+## Step 3: Build the project
+
+Compile the Daml code into a deployable archive (DAR file):
+
+```bash
+daml build
+```
+
+A successful build produces `.daml/dist/my-canton-app-0.0.1.dar`.
+
+## Step 4: Start the local Canton sandbox
+
+The Canton sandbox runs a local Canton participant node with a built-in synchronizer, suitable for development and testing.
+
+```bash
+daml sandbox
+```
+
+The sandbox starts on `localhost:6865` by default. You should see output indicating that the ledger is ready:
+
+```
+INFO  com.daml.ledger.sandbox - Initialized sandbox ledger
+INFO  com.daml.ledger.sandbox - Listening on localhost:6865
+```
+
+<Tip>
+  Leave the sandbox running in this terminal. Open a new terminal tab for the remaining steps.
+</Tip>
+
+## Step 5: Deploy your contract package
+
+Upload the compiled DAR to the running sandbox:
+
+```bash
+daml ledger upload-dar .daml/dist/my-canton-app-0.0.1.dar
+```
+
+The sandbox confirms the upload:
+
+```
+Package uploaded successfully.
+```
+
+## Step 6: Run the Navigator (optional UI)
+
+The Daml Navigator is a browser-based UI for exploring ledger contracts.
+
+```bash
+daml navigator server
+```
+
+Open [http://localhost:4000](http://localhost:4000) in your browser. You can create contracts, exercise choices, and browse the active contract set visually.
+
+## Step 7: Run an automated script
+
+For programmatic interaction, use a Daml Script. The project scaffold includes a sample script — run it against the sandbox:
+
+```bash
+daml script \
+  --dar .daml/dist/my-canton-app-0.0.1.dar \
+  --script-name Main:setup \
+  --ledger-host localhost \
+  --ledger-port 6865
+```
+
+<Note>
+  The `Main:setup` function is defined in the generated test file. It allocates parties, creates a contract, and exercises the Transfer choice — all in a single transaction.
+</Note>
+
+## Step 8: Query the active contract set
+
+You can query active contracts using the JSON Ledger API. The sandbox exposes it on port `7575` by default:
+
+```bash
+curl -s \
+  -H "Authorization: Bearer $(daml ledger token alice)" \
+  http://localhost:7575/v1/query \
+  | jq '.result'
+```
+
+This returns the contracts visible to the `alice` party in JSON format.
+
+## What you just built
+
+<Steps>
+  <Step title="Installed the Daml SDK">
+    The compiler and toolchain for building Canton applications.
+  </Step>
+  <Step title="Wrote a Daml template">
+    A contract that declares who can see it (signatories) and who can act on it (controller).
+  </Step>
+  <Step title="Ran a local Canton node">
+    A fully functional Canton participant node with an embedded synchronizer — no external network required.
+  </Step>
+  <Step title="Deployed and interacted with contracts">
+    Uploaded a DAR, created a contract instance, and exercised a choice using the Ledger API.
+  </Step>
+</Steps>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts" icon="book" href="/core-concepts">
+    Understand parties, validators, synchronizers, and templates in depth.
+  </Card>
+  <Card title="Architecture overview" icon="diagram-project" href="/overview/architecture">
+    See how all the Canton components fit together.
+  </Card>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    Learn how sub-transaction privacy works and how to design for it.
+  </Card>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    Move beyond LocalNet and connect to the public Canton Network.
+  </Card>
+</CardGroup>

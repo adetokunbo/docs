@@ -1,0 +1,213 @@
+---
+title: "JSON Ledger API: REST Endpoints for Contract Operations"
+sidebarTitle: "JSON API"
+description: "Use the Canton JSON Ledger API to create contracts, query active contract state, and stream transactions over HTTP from any language or tool."
+---
+
+The JSON Ledger API provides an HTTP/REST interface to the Canton Ledger API. In Canton 3.x, it runs inside the participant node and translates JSON HTTP requests into gRPC Ledger API calls. It is the recommended access method for browser frontends, Node.js backends, and any tool that works better with HTTP/JSON than with gRPC.
+
+## Quick Reference
+
+| Property | Value |
+|---|---|
+| Protocol | HTTP/1.1 + JSON |
+| Default port (Sandbox) | `7575` (pass `--json-api-port 7575` to enable) |
+| Default port (LocalNet App Provider) | `3975` |
+| Underlying API | Ledger API v2 |
+| Authentication | JWT Bearer token |
+| Streaming | WebSocket (`daml.ws.auth` subprotocol) |
+
+## When to Use the JSON API
+
+**Use the JSON API when you:**
+
+- Are building browser-based frontends or web applications
+- Work in a language or framework that handles HTTP/JSON more naturally than gRPC
+- Want to explore the API quickly with `curl`, Postman, or similar tools
+- Are using the TypeScript/JavaScript Wallet SDK
+
+**Use gRPC directly when you:**
+
+- Need maximum performance for high-throughput streaming
+- Are writing Java or Scala and want the native gRPC experience
+- Need access to gRPC-specific features not exposed via JSON
+
+## Key Endpoints
+
+### Check the Ledger End
+
+Get the latest absolute offset on the participant:
+
+```bash
+curl http://localhost:7575/v2/state/ledger-end \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Use the returned offset as `activeAtOffset` when querying the ACS for the most current state.
+
+### Submit a Command and Wait
+
+`POST /v2/commands/submit-and-wait` creates or exercises a contract and waits for the transaction to be committed:
+
+```bash
+curl http://localhost:7575/v2/commands/submit-and-wait \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "commands": [
+      {
+        "CreateCommand": {
+          "templateId": "#my-project:Licensing.License:License",
+          "createArguments": {
+            "provider":    "<provider-party-id>",
+            "user":        "<user-party-id>",
+            "description": "Standard License",
+            "expiresAt":   "2025-12-31T00:00:00Z"
+          }
+        }
+      }
+    ],
+    "userId":    "ledger-api-user",
+    "commandId": "create-license-001",
+    "actAs":     ["<provider-party-id>"],
+    "readAs":    ["<provider-party-id>"]
+  }'
+```
+
+Other submission endpoints:
+
+- `POST /v2/commands/submit-and-wait-for-transaction` — Returns the full transaction tree
+- `POST /v2/commands/async/submit` — Returns immediately without waiting for commitment
+
+### Query Active Contracts
+
+`POST /v2/state/active-contracts` returns all contracts currently active on the ledger for the specified parties:
+
+```bash
+curl http://localhost:7575/v2/state/active-contracts \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "eventFormat": {
+      "filtersByParty": {},
+      "filtersForAnyParty": {
+        "cumulative": [
+          {
+            "identifierFilter": {
+              "WildcardFilter": {
+                "value": {
+                  "includeCreatedEventBlob": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "verbose": false
+    },
+    "activeAtOffset": 42
+  }'
+```
+
+To filter by template, replace `WildcardFilter` with a `TemplateFilter` specifying the template ID.
+
+### Stream Updates
+
+`POST /v2/updates` streams flat transaction events. Use it for event-sourced backends that need to react to ledger activity:
+
+```bash
+curl http://localhost:7575/v2/updates \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "beginExclusive": 0,
+    "eventFormat": {
+      "filtersByParty": {},
+      "filtersForAnyParty": {
+        "cumulative": [{ "identifierFilter": { "WildcardFilter": { "value": {} } } }]
+      },
+      "verbose": false
+    }
+  }'
+```
+
+For transaction trees (which include exercise events and sub-transactions), use `POST /v2/updates/trees`.
+
+### Manage Parties
+
+List parties visible to the participant:
+
+```bash
+curl http://localhost:7575/v2/parties \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Allocate a new party:
+
+```bash
+curl -X POST http://localhost:7575/v2/parties \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "partyIdHint": "Alice",
+    "displayName": "Alice"
+  }'
+```
+
+### Interactive Submission (External Signing)
+
+External-party command submission uses a two-step flow:
+
+1. **Prepare** — `POST /v2/interactive-submission/prepare` produces a prepared transaction that the external party signs off-participant.
+2. **Execute** — `POST /v2/interactive-submission/execute` submits the signed transaction back to the participant for ledger execution.
+
+See the [external party signing guide](/appdev/daml/choices-and-authorization) for the full workflow.
+
+## Authentication
+
+Pass a JWT Bearer token in every request's `Authorization` header:
+
+```bash
+curl http://localhost:7575/v2/state/ledger-end \
+  -H "Authorization: Bearer eyJhbGciOiJS..."
+```
+
+The token must be valid for the OIDC provider configured on your deployment. In LocalNet, Keycloak issues tokens. In the Sandbox (default mode), authorization is disabled — all valid requests are accepted without tokens.
+
+## API Specifications
+
+The OpenAPI and AsyncAPI specifications are served at runtime by the participant node:
+
+```bash
+# OpenAPI (synchronous endpoints)
+curl http://localhost:7575/v2/api-docs
+
+# AsyncAPI (streaming / WebSocket endpoints)
+curl http://localhost:7575/v2/async-api-docs
+```
+
+In LocalNet, the App Provider node's specs are at `http://localhost:3975/v2/api-docs`.
+
+## Configuration
+
+The JSON API is configured in the `http-ledger-api` section of the participant's Canton configuration file:
+
+```hocon
+canton.participants.my-participant.http-ledger-api {
+  address = "0.0.0.0"
+  port    = 7575
+}
+```
+
+In the Sandbox, enable the JSON API with the `--json-api-port` flag:
+
+```bash
+dpm sandbox --json-api-port 7575
+```
+
+## Related Pages
+
+- [Ledger API overview](/sdks/api/ledger-api) — gRPC and JSON together, protocol comparison
+- [Admin API](/sdks/api/admin-api) — Node administration (separate from the Ledger API)
+- [JavaScript Bindings](/sdks/bindings/javascript) — TypeScript types that work with JSON API payloads
+- [API Reference](/sdks/api/ledger-api) — Full OpenAPI specification with every endpoint

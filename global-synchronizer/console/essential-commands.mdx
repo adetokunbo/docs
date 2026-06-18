@@ -1,0 +1,252 @@
+---
+title: "Essential Canton Console Commands for Operators"
+sidebarTitle: "Essential Commands"
+description: "Reference for Canton Console commands covering health checks, party management, package uploads, topology inspection, and synchronizer operations."
+---
+
+This reference covers the Canton Console commands you will use most often as a validator operator, organized by task. All examples assume you are connected to a participant console unless otherwise noted. When the console starts, it reads your configuration file and automatically binds a variable for each configured node — so `participant` in the examples below refers to whatever node name you defined in `console.conf`.
+
+<Tip>
+  Type `help` in the console to list all available commands, or append `.help` to any object to see its specific commands — for example, `participant.synchronizers.help`.
+</Tip>
+
+## Health and status
+
+Use these commands to verify that your node is running correctly and connected to the synchronizer.
+
+### Check participant health
+
+```scala
+// Returns the node's health status, synchronizer connections, and participant ID
+participant.health.status
+```
+
+A healthy participant shows `status = Ok` and lists all connected synchronizers with an `Active` state.
+
+### Check sequencer health
+
+```scala
+// Run from a sequencer console session
+sequencer.health.status
+```
+
+### Ping a counterparty
+
+```scala
+// Verify end-to-end connectivity with another participant
+// Returns round-trip time in milliseconds
+participant.health.ping(participant2)
+```
+
+Use `ping` to confirm that two participants can transact with each other through the synchronizer. A successful ping proves both participants are connected and their sequencer routes are working.
+
+## Party management
+
+### List hosted parties
+
+```scala
+// List all parties hosted on this participant
+participant.parties.list()
+
+// Filter by name prefix
+participant.parties.list(filterParty = "alice")
+```
+
+### Get a party's details
+
+```scala
+// Get the full party ID and hosting details for a named party
+val partyId = participant.parties.list(filterParty = "alice").head.party
+println(partyId)
+```
+
+### Check party topology on a synchronizer
+
+```scala
+// Show the party-to-participant mapping on the connected synchronizer
+participant.topology.party_to_participant_mappings.list(
+  filterParty = "alice"
+)
+```
+
+## Package management
+
+### List installed packages
+
+```scala
+// List all DAR packages uploaded to this participant
+participant.dars.list()
+
+// List individual DARs with their package IDs
+participant.dars.list().foreach { dar =>
+  println(s"${dar.name} ${dar.version} — ${dar.packageIds.size} packages")
+}
+```
+
+### Upload a DAR file
+
+```scala
+// Upload a DAR to the participant
+participant.dars.upload("path/to/my-application.dar")
+```
+
+After uploading, the packages are available for use but not yet vetted on any synchronizer.
+
+### Vet packages on a synchronizer
+
+```scala
+// Enable a package for use on the connected synchronizer
+participant.topology.vetted_packages.authorize(
+  ops = TopologyChangeOp.Add,
+  participant = participant.id,
+  packageIds = participant.dars.list(filterName = "my-application").flatMap(_.packageIds)
+)
+```
+
+<Note>
+  All participants involved in a transaction must have the required packages uploaded and vetted. If a counterparty's validator has not vetted a package, transactions using that package will fail with a `PACKAGE_SELECTION_FAILED` error.
+</Note>
+
+## Topology inspection
+
+Topology commands show the current state of network-wide configuration — party registrations, package vetting, synchronizer parameters, and more.
+
+### Party-to-participant mappings
+
+```scala
+// Show all parties and the participants hosting them on the global synchronizer
+participant.topology.party_to_participant_mappings.list()
+
+// Filter to a specific party
+participant.topology.party_to_participant_mappings.list(
+  filterParty = "alice::122..."
+)
+```
+
+### Synchronizer parameters
+
+```scala
+// Inspect the global synchronizer's dynamic parameters
+participant.topology.synchronizer_parameters.list()
+```
+
+This includes the confirmation timeout, sequencer signing tolerance, ledger time record tolerance, and other protocol parameters.
+
+### Namespace delegations
+
+```scala
+// List namespace delegations — shows which keys have signing authority for each namespace
+participant.topology.namespace_delegations.list()
+```
+
+### Package vetting state
+
+```scala
+// Show which packages are vetted by which participants on the synchronizer
+participant.topology.vetted_packages.list()
+
+// Filter to this participant only
+participant.topology.vetted_packages.list(
+  filterParticipant = participant.id.filterString
+)
+```
+
+## Synchronizer operations
+
+### List connected synchronizers
+
+```scala
+// Show all synchronizers this participant is currently connected to
+participant.synchronizers.list_connected()
+```
+
+Each entry shows the synchronizer alias, synchronizer ID, and whether the connection is active.
+
+### List all registered synchronizers
+
+```scala
+// Show all registered synchronizer configurations, including disconnected ones
+participant.synchronizers.list_registered()
+```
+
+### Connect to a synchronizer
+
+```scala
+// Add a new synchronizer connection at runtime
+participant.synchronizers.connect(
+  synchronizerAlias = "private-sync",
+  sequencerUrl = "https://sequencer.private-sync.example.com"
+)
+```
+
+### Disconnect from a synchronizer
+
+```scala
+// Disconnect — contracts on this synchronizer remain in the local store
+participant.synchronizers.disconnect("private-sync")
+```
+
+### Reconnect to a synchronizer
+
+```scala
+// Reconnect to a specific synchronizer
+participant.synchronizers.reconnect("private-sync")
+
+// Reconnect all synchronizers not marked as manual-connect
+participant.synchronizers.reconnect_all()
+```
+
+## Querying the ledger
+
+### Active Contract Set (ACS)
+
+```scala
+// Search the ACS for contracts of a specific template
+// Replace "MyModule:MyTemplate" with your template ID
+participant.testing.acs_search(
+  synchronizerAlias = "global-synchronizer",
+  filteredTemplate = "MyModule:MyTemplate"
+)
+```
+
+<Note>
+  `testing.acs_search` is intended for debugging and investigation, not for production queries. For production-grade contract queries, use the Participant Query Store (PQS) or the JSON Ledger API.
+</Note>
+
+## Getting identifiers
+
+These commands return the identifiers you need for topology commands, monitoring, and support requests.
+
+### Get the participant ID
+
+```scala
+// Returns the participant's full node identifier
+participant.id
+```
+
+### Get a party ID
+
+```scala
+// Resolve a party's full identifier from its display name
+val alice = participant.parties.list(filterParty = "alice").head.party
+println(alice)
+// Output: alice::1220abc123...
+```
+
+### Get the synchronizer ID
+
+```scala
+// Get the synchronizer ID for the connected Global Synchronizer
+participant.synchronizers.list_connected().head.synchronizerId
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Scripting the Console" icon="code" href="/global-synchronizer/console/scripting">
+    Combine these commands into reusable `.canton` scripts for automation and scheduled tasks.
+  </Card>
+  <Card title="Troubleshooting" icon="magnifying-glass" href="/global-synchronizer/troubleshooting">
+    Use these commands as part of a systematic approach to diagnosing node issues.
+  </Card>
+</CardGroup>

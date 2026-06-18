@@ -1,0 +1,200 @@
+---
+title: "Validator Node Configuration Reference"
+sidebarTitle: "Configuration"
+description: "Configure Canton validator nodes with HOCON environment variables, additional config blocks, bootstrap scripts, and Helm chart additionalEnvVars."
+---
+
+All Canton Network application components — the validator app, participant, and supporting services — accept an extended set of configuration options beyond what the sample values files cover. Understanding how to inject additional configuration lets you tune your node's behaviour without modifying the base Helm chart or Docker Compose files.
+
+Configuration is accepted in the [HOCON format](https://github.com/lightbend/config/blob/main/HOCON.md).
+
+## Injecting additional configuration via environment variables
+
+Every app processes any environment variable whose name starts with `ADDITIONAL_CONFIG_` and applies its value as supplementary configuration when the app starts.
+
+```bash
+# Example: set a custom configuration key
+ADDITIONAL_CONFIG_EXAMPLE="canton.example.key=value"
+```
+
+You can inject multiple independent configuration blocks by using distinct suffixes:
+
+```bash
+ADDITIONAL_CONFIG_WALLET_SWEEP="canton.validator-apps.validator_backend.wallet-sweep { ... }"
+ADDITIONAL_CONFIG_TRAFFIC="canton.validator-apps.validator_backend.traffic { ... }"
+```
+
+All variables prefixed with `ADDITIONAL_CONFIG` are merged in alphabetical order before the app starts.
+
+## Where to find the full configuration reference
+
+The complete set of configuration options for each component lives in the Scala source code. Configuration keys use kebab-case, corresponding to the camelCase field names in the Scala classes:
+
+| Component | Source file |
+|-----------|-------------|
+| Validator app | [ValidatorAppConfig.scala](https://github.com/canton-network/splice/blob/main/apps/validator/src/main/scala/org/lfdecentralizedtrust/splice/validator/config/ValidatorAppConfig.scala) |
+| SV app | [SvAppConfig.scala](https://github.com/canton-network/splice/blob/main/apps/sv/src/main/scala/org/lfdecentralizedtrust/splice/sv/config/SvAppConfig.scala) |
+| Scan app | [ScanAppConfig.scala](https://github.com/canton-network/splice/blob/main/apps/scan/src/main/scala/org/lfdecentralizedtrust/splice/scan/config/ScanAppConfig.scala) |
+
+The Canton participant and other synchronizer components (sequencer, mediator) can also be configured independently. See the [Canton configuration guide](/global-synchronizer/deployment/configuration) for details.
+
+<Note>
+Configuration examples in the Canton documentation may use different root keys for the configured nodes. In Splice deployments, participants are always configured under `canton.participants.participant`, mediators under `canton.mediators.mediator`, and sequencers under `canton.sequencers.sequencer`.
+</Note>
+
+## Key configuration areas
+
+### Traffic purchase configuration
+
+Your node automatically purchases sequencer traffic on a pay-as-you-go basis by default. You can tune the traffic purchase parameters using `ADDITIONAL_CONFIG` environment variables. The relevant configuration path is `canton.validator-apps.validator_backend.traffic`.
+
+### Wallet sweep configuration
+
+To automatically transfer funds when a party balance exceeds a threshold:
+
+```hocon
+canton.validator-apps.validator_backend.wallet-sweep {
+  "<senderPartyId>" {
+    max-balance-usd = 1000
+    min-balance-usd = 100
+    receiver = "<receiverPartyId>"
+    use-transfer-preapproval = false
+  }
+}
+```
+
+Set `use-transfer-preapproval = true` only when the receiver has created a transfer preapproval contract. Otherwise, the sweep creates a transfer offer that the receiver must accept manually.
+
+### Auto-accepting transfer offers
+
+To configure automatic acceptance of transfer offers from specific parties:
+
+```yaml
+# In validator-values.yaml (Kubernetes)
+autoAcceptTransfers:
+  - fromParty: "<trustedPartyId>"
+```
+
+### Scan client modes
+
+The `scanClient` block in your Kubernetes values file controls how your validator discovers Scan services:
+
+```yaml
+# BFT mode — recommended: connects to all available Scans, requires f+1 matching responses
+scanClient:
+  scanType: "bft"
+  seedUrls: ["https://scan.sv-1.global.canton.network.sync.global"]
+
+# BFT-custom — connect to a subset of trusted SVs
+scanClient:
+  scanType: "bft-custom"
+  svNames: ["trusted-sv-name"]
+  seedUrls: ["https://scan.sv-1.global.canton.network.sync.global"]
+  threshold: 2  # optional
+
+# Trust-single — single Scan, no BFT guarantees
+scanClient:
+  scanType: "trust-single"
+  scanAddress: "https://scan.sv-1.global.canton.network.sync.global"
+```
+
+### Synchronizer connection modes
+
+The `synchronizer` block controls how your participant connects to sequencers:
+
+```yaml
+# BFT mode — recommended
+synchronizer:
+  connectionType: "bft"
+
+# BFT-custom — subset of trusted SVs
+synchronizer:
+  connectionType: "bft-custom"
+  svNames: ["trusted-sv-name"]
+  threshold: 2  # optional
+
+# Trust-single — single sequencer, no BFT guarantees
+synchronizer:
+  connectionType: "trust-single"
+  url: "https://sequencer.sv-1.global.canton.network.sync.global"
+```
+
+### Participant pruning
+
+Pruning removes ledger history beyond a retention window, keeping database size manageable:
+
+```yaml
+# In validator-values.yaml — retain 30 days of history
+participant:
+  pruning:
+    enabled: true
+    retention: 30d
+```
+
+<Warning>
+Set the pruning window to a value you can reliably guarantee in terms of node uptime. If your node is offline for longer than the retention window, it may become corrupted. A 30-day window is a reasonable default, since sequencer events are also pruned after 30 days.
+</Warning>
+
+## Custom bootstrap scripts
+
+Both Canton and Splice support custom bootstrap scripts that run during initialisation. This is rarely needed because the validator app handles node initialisation automatically, but it is available for advanced use cases.
+
+Set the `OVERRIDE_BOOTSTRAP_SCRIPT` environment variable to the contents of your bootstrap script. The script must be wrapped in a `main` function:
+
+```scala
+// Example bootstrap script
+def main() = {
+  // your custom initialisation logic here
+}
+```
+
+<Warning>
+This overwrites any bootstrap scripts baked into the container image. If you have customised the image, replicate those customisations in your override script.
+</Warning>
+
+## Passing environment variables in Helm charts
+
+Use the `additionalEnvVars` Helm value to pass environment variables to the apps:
+
+```yaml
+# In your values file
+additionalEnvVars:
+  - name: ADDITIONAL_CONFIG_EXAMPLE
+    value: "canton.example.key=value"
+  - name: ADDITIONAL_CONFIG_WALLET_SWEEP
+    value: |
+      canton.validator-apps.validator_backend.wallet-sweep {
+        "party::example" {
+          max-balance-usd = 500
+          min-balance-usd = 50
+          receiver = "receiver-party::example"
+          use-transfer-preapproval = false
+        }
+      }
+```
+
+This approach applies to both the `splice-participant` and `splice-validator` Helm charts.
+
+## Monitoring and deadlock detection
+
+To log warnings when async tasks run slowly:
+
+```hocon
+canton.monitoring.logging.log-slow-futures = yes
+```
+
+To detect and report execution context overloads:
+
+```hocon
+canton.monitoring.deadlock-detection.enabled = yes
+```
+
+When a problem is detected, Canton logs a message containing `Task runner <name> is stuck or overloaded for <duration>`. If the issue resolves, it logs a subsequent recovery message.
+
+## Process behaviour on fatal failures
+
+By default, the Canton participant process exits on fatal failures, allowing your process supervisor (systemd or Kubernetes) to restart it. To instead keep the process alive and report unhealthy:
+
+```hocon
+canton.parameters.exit-on-fatal-failures = no
+```

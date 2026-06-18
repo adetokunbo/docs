@@ -1,0 +1,144 @@
+---
+title: "How Canton Solves It: Three Pillars"
+sidebarTitle: "Canton's Solution"
+description: "Canton achieves privacy without sacrificing integrity through sub-transaction privacy, stakeholder consensus, and synchronization without visibility."
+---
+
+Canton resolves the privacy-integrity trade-off through three architectural pillars that work together. None of the three is sufficient alone — but together they create a system where each party sees only their portion of a transaction, the synchronizer never reads any of it, and the whole thing commits atomically.
+
+## Pillar 1: Sub-transaction privacy
+
+Canton's core innovation is **sub-transaction privacy**. Transactions are not broadcast wholesale to all participants. Instead they are decomposed into **views** — each view containing only the portions a specific party is entitled to see.
+
+When a transaction moves value from Alice to Bob to Charlie, Canton creates three separate views:
+
+```mermaid
+flowchart LR
+    subgraph TX[Transaction]
+        direction TB
+        A1[Alice → Bob]
+        A2[Bob → Charlie]
+    end
+
+    TX --> DECOMP[Decompose into Views]
+
+    DECOMP --> VA[Alice's View<br>Sees: Alice → Bob]
+    DECOMP --> VB[Bob's View<br>Sees: Both legs]
+    DECOMP --> VC[Charlie's View<br>Sees: Bob → Charlie]
+```
+
+Alice never learns about Charlie. Charlie never learns about Alice. Bob, involved in both legs, sees both. This is not hiding data behind a policy — it is a mathematically enforced boundary on information flow.
+
+| Party | Sees | Does not see |
+|-------|------|--------------|
+| **Alice** | Her payment to Bob | Bob's payment to Charlie; Charlie's identity |
+| **Bob** | Both payments (involved in both) | Nothing hidden |
+| **Charlie** | His receipt from Bob | Alice's involvement; original source |
+| **Synchronizer** | Encrypted messages only | Any transaction content |
+
+## Pillar 2: Stakeholder consensus
+
+Traditional blockchains require every validator to verify every transaction. Canton takes a different approach: **only the stakeholders in a transaction need to confirm it**.
+
+Why would Charlie's validator need to verify a transaction that only involves Alice and Bob? In Canton, it doesn't. As long as Alice's validator confirms that Alice authorized the transaction, and Bob's validator confirms that Bob is receiving what he is supposed to receive, the transaction is valid. Charlie's validator need not see it, verify it, or know it exists.
+
+```mermaid
+sequenceDiagram
+    participant Alice as Alice's Validator
+    participant Sync as Synchronizer
+    participant Bob as Bob's Validator
+
+    Alice->>Sync: Submit encrypted transaction
+    Sync->>Sync: Order and timestamp
+    Sync->>Alice: Deliver Alice's view
+    Sync->>Bob: Deliver Bob's view
+    Alice->>Sync: Confirmation
+    Bob->>Sync: Confirmation
+    Sync->>Alice: Commit
+    Sync->>Bob: Commit
+
+    Note over Alice,Bob: Only involved parties<br/>participate in consensus
+```
+
+This approach still maintains full integrity:
+
+- **Double-spend prevention** — Alice's validator tracks Alice's contracts; she cannot spend what does not exist
+- **Authorization enforcement** — only parties declared as controllers can exercise choices
+- **Consistency** — the synchronizer ensures all parties see a consistent ordering of events
+- **Atomicity** — either all involved parties confirm, or the transaction is rejected
+
+## Pillar 3: Synchronization without visibility
+
+The **synchronizer** (a combination of sequencer and mediator nodes) coordinates transaction ordering and confirmation without ever seeing transaction content.
+
+### What the synchronizer does
+
+| Function | Description |
+|----------|-------------|
+| **Ordering** | Assigns timestamps and total order to transactions |
+| **Distribution** | Routes encrypted views to entitled participants |
+| **Mediation** | Collects confirmations and declares outcomes |
+| **Consistency** | Ensures all participants see the same ordering |
+
+### What the synchronizer cannot do
+
+| Limitation | Guarantee |
+|------------|-----------|
+| **Read content** | Sees only encrypted views |
+| **Identify end users** | Knows parties for routing, not the humans behind them |
+| **Modify transactions** | Can only pass through or reject |
+| **Store state** | No persistent transaction data |
+
+This separation of concerns is a feature, not a limitation. Privacy is enforced cryptographically, not by policy. Synchronizer operators cannot extract transaction intelligence no matter how many nodes they run.
+
+## How the three pillars work together
+
+The pillars are interdependent. Sub-transaction privacy creates views that can be validated independently. Stakeholder consensus means only the parties holding those views need to participate in confirmation. Synchronization without visibility means the coordinator never learns what it is synchronizing.
+
+Together the flow looks like this:
+
+1. Each party receives only their encrypted view
+2. Each party validates only their own view
+3. The synchronizer sees none of the views — only encrypted messages
+4. The transaction commits atomically once all stakeholders confirm
+
+## Real-world impact
+
+This architecture enables use cases that are not feasible on traditional blockchains.
+
+### Confidential multi-party workflows
+
+Multiple organizations can share a workflow where each sees only their part. A bank, a borrower, and an auditor can all participate in a loan agreement — each party seeing different aspects of the same ledger state, none seeing more than they should.
+
+### Privacy-preserving settlement
+
+Trading parties settle without observers seeing the price or the parties involved:
+
+- The buyer sees: asset received, payment made
+- The seller sees: asset transferred, payment received
+- Third parties see: nothing
+
+### Regulatory compliance
+
+Data stays with the parties entitled to see it. Audit trails exist for those with explicit audit rights. Cross-border data flows are minimized because each party's validator stores only their data.
+
+<Tip>
+  When designing Canton applications, think of privacy as a first-class design concern. The contracts you write determine exactly who sees what — make those decisions deliberately.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Use cases" icon="building" href="/overview/use-cases">
+    See concrete examples of Canton's privacy model applied to real financial workflows.
+  </Card>
+  <Card title="Core concepts" icon="book" href="/core-concepts">
+    Learn about parties, validators, and synchronizers in detail.
+  </Card>
+  <Card title="Architecture deep dive" icon="diagram-project" href="/overview/architecture">
+    Understand how every component fits together technically.
+  </Card>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    Explore the privacy guarantees and common design patterns.
+  </Card>
+</CardGroup>

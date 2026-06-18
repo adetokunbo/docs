@@ -1,0 +1,192 @@
+---
+title: "Common Canton Integration Patterns"
+sidebarTitle: "Patterns"
+description: "Architectural patterns for wallet integration, token operations, app connectivity, and ledger data access in Canton Network applications."
+---
+
+Canton applications combine on-ledger smart contracts, off-ledger services, and privacy-aware data access in ways that differ from traditional blockchain integrations. This page walks through the four core patterns — wallet integration, token operations, application integration, and ledger data access — with architecture diagrams, key considerations, and code examples for each.
+
+## Wallet integration pattern
+
+Use this pattern when you need to add Canton Coin (CC) management to your application: displaying balances, sending transfers, and topping up traffic fees.
+
+### Architecture
+
+Your application's backend communicates with the Wallet SDK, which calls the Ledger API on the validator node that hosts your party. Your UI never touches the Ledger API directly.
+
+```
+User Interface → Auth Service → Your API → Wallet SDK → Ledger API → Validator Node
+```
+
+### Key considerations
+
+| Consideration | Approach |
+|---|---|
+| **Authentication** | Map your auth system users to Canton parties |
+| **Balance display** | Query via Wallet SDK; cache appropriately |
+| **Transfers** | Submit via Ledger API; handle async confirmation |
+| **Error handling** | Handle insufficient balance, network timeouts, and contract-not-found errors |
+
+### Privacy implications
+
+- Users see only their own balance — there is no global balance feed.
+- Transfer details are visible only to the sender and receiver.
+- Your backend sees only data it is explicitly authorised to access.
+
+### Retry strategy
+
+Transient errors are expected in distributed systems. Use exponential backoff to retry safely:
+
+```typescript
+async function submitWithRetry<T>(command: Command, maxRetries = 3): Promise<T> {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await ledgerApi.submit(command)
+    } catch (error) {
+      if (isRetryable(error) && attempt < maxRetries - 1) {
+        await sleep(Math.pow(2, attempt) * 1000)
+        continue
+      }
+      throw error
+    }
+  }
+  throw new Error('Max retries exceeded')
+}
+```
+
+---
+
+## Token operations pattern
+
+Use this pattern to create, manage, and transfer tokens that comply with the [Canton Token Standard (CIP-0056)](https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0056/cip-0056.md). Any wallet that implements CIP-0056 can work with your token automatically.
+
+### Architecture
+
+Your token template implements the CIP-0056 `Holding`, `TransferFactory`, and `TransferInstruction` interfaces. These interfaces standardise how wallets discover and interact with your token.
+
+```
+Your Token Template → CIP-0056 Interfaces → Wallet SDK → End-User Wallet
+```
+
+### Key considerations
+
+| Consideration | Approach |
+|---|---|
+| **Interoperability** | Implement all CIP-0056 interfaces for full wallet compatibility |
+| **Authorization** | Define clear signatory and controller roles in your Daml template |
+| **Privacy** | Token balances are visible only to holders and explicit observers |
+| **Fees** | Canton Coin charges small holding fees; other tokens may follow different policies |
+
+### Two-step vs one-step transfers
+
+By default, token transfers in Canton are **two-step**: the sender creates a `TransferInstruction` offer, and the receiver must explicitly accept it. This mirrors traditional finance settlement but can be configured to be automatic using transfer pre-approvals.
+
+<Tip>
+Enable transfer pre-approvals on receiving parties to allow one-step (direct) transfers. This is required for exchange deposit workflows and significantly improves user experience.
+</Tip>
+
+---
+
+## Application integration pattern
+
+Use this pattern to connect your smart contracts and backend services to other Canton Network applications — such as DeFi protocols, identity services, or data feeds.
+
+### Integration approaches
+
+| Approach | When to use |
+|---|---|
+| **On-ledger (Daml interfaces)** | Multi-party workflows requiring atomic, privacy-preserving execution |
+| **Off-ledger API (REST/gRPC)** | Read-only queries, non-transactional operations |
+| **Hybrid** | Combine both for workflows that need both on-chain guarantees and off-chain data |
+
+### Key considerations
+
+| Consideration | Approach |
+|---|---|
+| **Interface compatibility** | Use published Daml interfaces — never depend on internal template structure |
+| **Authorization** | Understand the party requirements for each choice you exercise |
+| **Privacy** | Know what data is shared when you compose contracts |
+| **Versioning** | Handle contract package upgrades in your integration layer |
+
+---
+
+## Data access pattern
+
+Use this pattern to query ledger data for reporting, analytics, reconciliation, or application state reconstruction.
+
+### Query method comparison
+
+| Method | Best for | Relative performance |
+|---|---|---|
+| **Ledger API (streaming)** | Real-time events, state changes | Good for low-latency |
+| **PQS (Participant Query Service)** | Complex queries, analytics, dashboards | Best for read-heavy workloads |
+| **Transaction trees** | Historical audit, ledger reconstruction | Depends on transaction volume |
+
+### Architecture with PQS
+
+```
+Your Reporting System → PQS PostgreSQL DB ← PQS ← Ledger API ← Validator Node
+Your API             → Ledger API         ←─────────────────────────────────
+```
+
+PQS connects to your validator node via the Ledger API, receives transaction updates, and stores them in a PostgreSQL database you can query directly with SQL.
+
+<Note>
+PQS only receives data that your party is entitled to see. You cannot use PQS to query another party's contracts or transactions.
+</Note>
+
+### Key considerations
+
+| Consideration | Approach |
+|---|---|
+| **Query complexity** | Simple lookups: Ledger API; complex joins: PQS |
+| **Latency** | Real-time requirements: Ledger API streaming; batch: PQS |
+| **Data volume** | High-volume analytics: PQS with appropriate PostgreSQL indexing |
+| **Privacy scope** | Always scope queries to authorised parties only |
+
+---
+
+## Privacy-aware design principles
+
+All Canton integrations must account for the network's privacy model. Failing to do so leads to either unexpected data exposure or broken application logic.
+
+| Principle | What it means in practice |
+|---|---|
+| **Minimal visibility** | Request only the observer rights your application genuinely needs |
+| **Party design** | Avoid creating unnecessary parties — they create on-ledger state with associated costs |
+| **Divulgence awareness** | Understand what data becomes visible when you compose contracts together |
+| **Audit planning** | Design audit visibility from the start, not as an afterthought |
+
+### Common mistakes to avoid
+
+| Mistake | Impact | Solution |
+|---|---|---|
+| Over-observing contracts | Unnecessary data exposure to your party | Minimise observer lists on templates |
+| Expecting global state | Your queries return empty results | Always scope queries to specific parties |
+| Ignoring divulgence | Unintended data sharing between parties | Map out what data flows through contract composition |
+
+---
+
+## Error handling reference
+
+| Error | Likely cause | Recommended handling |
+|---|---|---|
+| `Insufficient traffic` | Validator node has no traffic balance | Prompt for traffic top-up or configure auto-purchase |
+| `Authorization failure` | Party not authorised for a choice | Verify party setup and user rights |
+| `Timeout` | Network or validator unavailability | Retry with exponential backoff |
+| `Contract not found` | Contract was archived or never existed | Refresh active contract set before retrying |
+| `LOCAL_VERDICT_INACTIVE_CONTRACTS` | Mining round expired during signing | Use pre-approvals or `TransferCommand` delegation for slow signers |
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Wallet Integration Guide" icon="wallet" href="/integrations/wallet/guidance">
+  Full guide to integrating as a wallet provider on Canton Network.
+</Card>
+
+<Card title="Token Standard" icon="coins" href="/integrations/overview">
+  Implement and interact with CIP-0056 compliant tokens.
+</Card>
+
+</CardGroup>

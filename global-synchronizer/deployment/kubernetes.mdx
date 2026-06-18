@@ -1,0 +1,439 @@
+---
+title: "Deploy a Validator Node on Kubernetes"
+sidebarTitle: "Kubernetes"
+description: "Deploy a Canton Network validator node on Kubernetes using Helm charts, configure OIDC authentication, ingress, and connect to the Global Synchronizer."
+---
+
+The Kubernetes deployment uses Helm charts to run a full validator node — including the validator app, Canton participant, wallet UI, and CNS UI — on your cluster. This is the recommended approach for production workloads because it provides better reliability, scalability, and a built-in monitoring integration point compared to the Docker Compose deployment.
+
+<Warning>
+**If you lose your keys, you lose access to your Canton Coins.** Back up your node identities and databases regularly. Super Validators retain enough information to help you recover Canton Coin, but cannot recover data from other applications. See [Backups](/global-synchronizer/operations/backups).
+</Warning>
+
+## Before you begin
+
+Complete the [prerequisites](/global-synchronizer/deployment/prerequisites) and [onboarding](/global-synchronizer/deployment/onboarding) steps first. You will need:
+
+- A Kubernetes cluster with a **static egress IP** already allowlisted by your SV sponsor.
+- `kubectl` (≥ v1.26.1) and `helm` (≥ v3.11.1) on your workstation.
+- The following network parameters for your target environment:
+  - `MIGRATION_ID` — current migration ID. Find it at [https://sync.global/sv-network/](https://sync.global/sv-network/). Optional for new nodes on v0.6.8+.
+  - `SPONSOR_SV_URL` — SV app URL of your sponsor.
+  - `ONBOARDING_SECRET` — your one-time onboarding secret (valid for 48 hours; 1 hour on DevNet self-served).
+  - `TRUSTED_SCAN_URL` — Scan URL of an SV you trust (e.g. `https://scan.sv-1.global.canton.network.sync.global`).
+
+Download and extract the release bundle for your target network:
+
+```bash
+tar xzvf VERSION_splice-node.tar.gz
+```
+
+## Prepare the namespace
+
+Create a dedicated Kubernetes namespace for your validator:
+
+```bash
+kubectl create namespace validator
+```
+
+<Note>
+The Helm charts assume one validator per namespace. If you need to run multiple validators in the same cluster, create a separate namespace for each.
+</Note>
+
+## Configure PostgreSQL
+
+The Helm charts create a PostgreSQL instance that all apps share. All components use the Postgres user `cnadmin`. Set a secure password using a Kubernetes secret before installing the charts:
+
+```bash
+kubectl create secret generic postgres-credentials \
+  --namespace validator \
+  --from-literal=password="$POSTGRES_PASSWORD"
+```
+
+If you prefer a managed Postgres instance (e.g. GCP Cloud SQL or AWS RDS), configure the `persistence` section of your values files accordingly. Allocate the database in the same region and zone as your cluster to minimize latency.
+
+Optionally, adjust persistent storage size and class in `splice-node/examples/sv-helm/postgres-values-validator-participant.yaml`:
+
+```yaml
+db:
+  volumeSize: 20Gi        # default
+  volumeStorageClass: standard-rwo  # default; change to match your cluster
+```
+
+## Store your onboarding secret
+
+```bash
+kubectl create secret generic validator-onboarding \
+  --namespace validator \
+  --from-literal=secret="$ONBOARDING_SECRET"
+```
+
+## Configure authentication
+
+Your validator components authenticate to each other and to end users using JWT tokens issued by an OpenID Connect (OIDC) provider. You must configure an OIDC provider before deploying.
+
+<Warning>
+Running without authentication is highly insecure. Anyone with access to the wallet UI or the validator API can transact on your behalf. Only disable authentication for isolated testing environments.
+</Warning>
+
+### OIDC provider requirements
+
+Your OIDC provider must:
+
+- Be reachable over HTTPS at a well-known URL (`OIDC_AUTHORITY_URL`).
+- Expose a discovery document at `OIDC_AUTHORITY_URL/.well-known/openid-configuration`.
+- Expose a JWK Set at `OIDC_AUTHORITY_URL/.well-known/jwks.json`.
+- Support the **OAuth 2.0 Client Credentials Grant** for machine-to-machine authentication.
+- Support the **OAuth 2.0 Authorization Code Grant** for user-facing web UIs.
+- Issue JWTs signed with the **RS256** algorithm.
+
+You need the following configuration values from your OIDC provider:
+
+| Name | Description |
+|------|-------------|
+| `OIDC_AUTHORITY_URL` | Base URL of your OIDC provider |
+| `VALIDATOR_CLIENT_ID` | Client ID for the validator app backend (machine-to-machine) |
+| `VALIDATOR_CLIENT_SECRET` | Client secret for the validator app backend |
+| `WALLET_UI_CLIENT_ID` | Client ID for the wallet web UI |
+| `CNS_UI_CLIENT_ID` | Client ID for the CNS web UI |
+| `OIDC_AUTHORITY_LEDGER_API_AUDIENCE` | Audience for the participant ledger API |
+| `OIDC_AUTHORITY_VALIDATOR_AUDIENCE` | Audience for the validator backend API |
+
+When first testing your setup, you can use `https://canton.network.global` as the audience for both APIs. Configure dedicated audience values once your node is working correctly.
+
+### Configure Auth0 (recommended)
+
+If you use Auth0:
+
+1. Create an Auth0 tenant for your validator.
+2. Create an API named **Daml Ledger API** with identifier `https://canton.network.global` (or your custom audience). Add a `daml_ledger_api` permission and enable **Allow Offline Access**.
+3. Create a **Machine to Machine** application named **Validator app backend** and authorize it against the Daml Ledger API.
+4. Create a **Single Page Web Application** named **Wallet web UI**. Add `https://wallet.validator.YOUR_HOSTNAME` to Allowed Callback URLs, Logout URLs, Web Origins, and CORS Origins.
+5. Create another Single Page Web Application named **CNS web UI**, using `https://cns.validator.YOUR_HOSTNAME`.
+
+Your `OIDC_AUTHORITY_URL` will be `https://AUTH0_TENANT_NAME.us.auth0.com`.
+
+### Create authentication secrets
+
+Create the secret for the validator backend:
+
+```bash
+kubectl create secret generic splice-app-validator-ledger-api-auth \
+  --namespace validator \
+  --from-literal=audience="$OIDC_AUTHORITY_LEDGER_API_AUDIENCE" \
+  --from-literal=scope="$OIDC_AUTHORITY_LEDGER_API_SCOPE"  # omit if no scope needed
+
+kubectl create secret generic splice-app-validator-app-auth \
+  --namespace validator \
+  --from-literal=clientId="$VALIDATOR_CLIENT_ID" \
+  --from-literal=clientSecret="$VALIDATOR_CLIENT_SECRET"
+```
+
+Create secrets for the web UIs:
+
+```bash
+kubectl create secret generic splice-app-wallet-ui-auth \
+  --namespace validator \
+  --from-literal=clientId="$WALLET_UI_CLIENT_ID"
+
+kubectl create secret generic splice-app-cns-ui-auth \
+  --namespace validator \
+  --from-literal=clientId="$CNS_UI_CLIENT_ID"
+```
+
+## Configure the Helm chart values
+
+### Set the chart version
+
+```bash
+export CHART_VERSION=VERSION  # use the version for your target network
+```
+
+### Configure the participant values
+
+Edit `splice-node/examples/sv-helm/participant-values.yaml`:
+
+- Replace `OIDC_AUTHORITY_LEDGER_API_AUDIENCE` in `auth.targetAudience`.
+- Replace `OIDC_AUTHORITY_URL` in `auth.jwksUrl`.
+- For Kubernetes earlier than v1.24, set `enableHealthProbes: false`.
+
+Edit `splice-node/examples/sv-helm/standalone-participant-values.yaml`:
+
+- Set `persistence.databaseName` to `participant` for new deployments. Existing nodes must keep their current database name.
+
+### Configure the validator values
+
+Edit `splice-node/examples/sv-helm/standalone-validator-values.yaml`:
+
+- Replace `SPONSOR_SV_URL` with your sponsor's SV app URL.
+- Replace `YOUR_VALIDATOR_PARTY_HINT` with your validator operator party name (format: `<organization>-<function>-<enumerator>`). This value cannot be changed after initial deployment.
+- Replace `YOUR_VALIDATOR_NODE_NAME` with the display name for your node on the network.
+- Replace `OPERATOR_WALLET_USER_ID` with the full user ID from your IAM (e.g. `auth0|43b68e1e4978b000cefba352`).
+- Replace `YOUR_CONTACT_POINT` with your Slack username or email address (visible to other operators), or leave empty.
+- Replace `OIDC_AUTHORITY_URL` in `auth.jwksUrl`.
+
+### Configure Scan connectivity
+
+Add a `scanClient` block to `standalone-validator-values.yaml`. The recommended mode is `bft`, which connects to all available Scan instances and validates responses:
+
+```yaml
+scanClient:
+  scanType: "bft"
+  seedUrls: ["TRUSTED_SCAN_URL"]
+```
+
+Other available modes:
+
+```yaml
+# Trust a subset of specific SVs
+scanClient:
+  scanType: "bft-custom"
+  svNames: ["TRUSTED_SV"]
+  seedUrls: ["TRUSTED_SCAN_URL"]
+  threshold: 2  # optional
+
+# Trust a single Scan instance (loses BFT guarantees)
+scanClient:
+  scanType: "trust-single"
+  scanAddress: "TRUSTED_SCAN_URL"
+```
+
+### Configure synchronizer connectivity
+
+Add a `synchronizer` block to `standalone-validator-values.yaml`:
+
+```yaml
+synchronizer:
+  connectionType: "bft"
+```
+
+Other available modes:
+
+```yaml
+# Connect to a subset of SVs
+synchronizer:
+  connectionType: "bft-custom"
+  svNames: ["TRUSTED_SV"]
+  threshold: 2  # optional
+
+# Single sequencer (loses BFT guarantees)
+synchronizer:
+  connectionType: "trust-single"
+  url: "TRUSTED_SYNCHRONIZER_SEQUENCER_URL"
+```
+
+### Download UI config values
+
+Download the UI config and merge it into your `standalone-validator-values.yaml`:
+
+```bash
+curl -O https://raw.githubusercontent.com/global-synchronizer-foundation/configs/main/configs/ui-config-values.yaml
+```
+
+## Configure an HTTP proxy (if required)
+
+If your cluster uses an HTTP forward proxy for egress, add the following to both `participant-values.yaml` and `standalone-validator-values.yaml`:
+
+```yaml
+additionalJvmOptions:
+  - "-Dhttps.proxyHost=your.proxy.host"
+  - "-Dhttps.proxyPort=your_proxy_port"
+  - "-Dhttp.nonProxyHosts=localhost|127.0.0.1|*.internal|10.*"
+```
+
+## Install the Helm charts
+
+Install each chart in sequence and wait for it to stabilise before proceeding to the next:
+
+```bash
+helm install postgres \
+  oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-postgres \
+  -n validator --version ${CHART_VERSION} \
+  -f splice-node/examples/sv-helm/postgres-values-validator-participant.yaml \
+  --wait
+
+helm install participant \
+  oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-participant \
+  -n validator --version ${CHART_VERSION} \
+  -f splice-node/examples/sv-helm/participant-values.yaml \
+  -f splice-node/examples/sv-helm/standalone-participant-values.yaml \
+  --wait
+
+helm install validator \
+  oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-validator \
+  -n validator --version ${CHART_VERSION} \
+  -f splice-node/examples/sv-helm/validator-values.yaml \
+  -f splice-node/examples/sv-helm/standalone-validator-values.yaml \
+  --wait
+```
+
+Verify that all pods are running:
+
+```bash
+kubectl get pods -n validator
+```
+
+Expected output (pod names will differ):
+
+```bash
+NAMESPACE   NAME                              READY   STATUS    RESTARTS   AGE
+validator   ans-web-ui-5bf489db78-bdn2j       1/1     Running   0          24m
+validator   participant-8988dfb54-m9655       1/1     Running   0          26m
+validator   postgres-0                        1/1     Running   0          37m
+validator   validator-app-f8c74d5dd-zf9j4     1/1     Running   0          24m
+validator   wallet-web-ui-69d85cdb99-fnj7q    1/1     Running   0          24m
+```
+
+<Note>
+Pod restarts during bringup are normal, especially if all charts are deployed simultaneously. For example, the `participant` pod will restart until `postgres` is ready. Wait for all pods to show `1/1 Running` before proceeding.
+</Note>
+
+<Tip>
+Install [Stakater Reloader](https://github.com/stakater/Reloader) in your cluster. The Helm charts include a `reloader.stakater.com/auto: "true"` annotation by default, which causes pods to automatically restart when their referenced Secrets or ConfigMaps change. If you do not use Reloader, set `enableReloader: false` in your values file to remove the annotation.
+</Tip>
+
+## Configure cluster ingress
+
+Expose the following services through your ingress controller:
+
+| Service | Port | External URL |
+|---------|------|-------------|
+| `wallet-web-ui` | — | `https://wallet.validator.YOUR_HOSTNAME` |
+| `validator-app` | 5003 | `https://wallet.validator.YOUR_HOSTNAME/api/validator` |
+| `ans-web-ui` | — | `https://cns.validator.YOUR_HOSTNAME` |
+| `validator-app` | 5003 | `https://cns.validator.YOUR_HOSTNAME/api/validator` |
+| `participant` | 7575 | `https://YOUR_HOSTNAME/api/json-api` (optional) |
+
+<Warning>
+Restrict ingress to only these listed services and routes. Any additional exposed port or service increases your attack surface. Limit access to trusted IP ranges wherever possible.
+</Warning>
+
+### Example: Istio ingress
+
+The following example uses Istio and cert-manager. Install them first:
+
+```bash
+# cert-manager: https://cert-manager.io/docs/installation/helm/
+# Istio installation example:
+istioctl install --set profile=default
+kubectl label namespace validator istio-injection=enabled
+```
+
+Create a TLS certificate:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cn-certificate
+  namespace: cluster-ingress
+spec:
+  dnsNames:
+    - '*.validator.YOUR_HOSTNAME'
+  issuerRef:
+    name: letsencrypt-production
+  secretName: cn-net-tls
+```
+
+Create a Gateway resource (`gateway.yaml`):
+
+```yaml
+apiVersion: networking.istio.io/v1alpha3
+kind: Gateway
+metadata:
+  name: cn-http-gateway
+  namespace: cluster-ingress
+spec:
+  selector:
+    app: istio-ingress
+    istio: ingress
+  servers:
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      tls:
+        mode: SIMPLE
+        credentialName: cn-net-tls
+      hosts:
+        - "*.YOUR_HOSTNAME"
+        - "YOUR_HOSTNAME"
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      tls:
+        httpsRedirect: true
+      hosts:
+        - "*.YOUR_HOSTNAME"
+        - "YOUR_HOSTNAME"
+```
+
+Apply and install the ingress chart:
+
+```bash
+kubectl create namespace cluster-ingress
+kubectl apply -f gateway.yaml -n cluster-ingress
+
+# Edit validator-cluster-ingress-values.yaml first:
+# - Replace YOUR_HOSTNAME
+# - Set nameServiceDomain to "cns"
+helm install cluster-ingress-validator \
+  oci://ghcr.io/digital-asset/decentralized-canton-sync/helm/splice-cluster-ingress-runbook \
+  -n validator --version ${CHART_VERSION} \
+  -f splice-node/examples/sv-helm/validator-cluster-ingress-values.yaml
+```
+
+## Verify your deployment
+
+Open your browser at `https://wallet.validator.YOUR_HOSTNAME` and log in with the user you set as `validatorWalletUser`. You should see the wallet transactions page. The CNS UI is available at `https://cns.validator.YOUR_HOSTNAME`.
+
+## Additional configuration
+
+### Automatic traffic purchases
+
+By default, your node purchases sequencer traffic automatically on a pay-as-you-go basis. To tune this, edit the relevant section in `validator-values.yaml`. See the [configuration reference](/global-synchronizer/deployment/configuration) for details.
+
+### Wallet sweeps
+
+To automatically sweep funds when a party balance exceeds a threshold, uncomment and fill in the `walletSweep` section in `validator-values.yaml`:
+
+```yaml
+walletSweep:
+  "<senderPartyId>":
+    maxBalanceUSD: 1000
+    minBalanceUSD: 100
+    receiver: "<receiverPartyId>"
+    useTransferPreapproval: false
+```
+
+### Participant pruning
+
+By default, participants retain all ledger history, which causes databases to grow over time. Enable pruning to remove history beyond a retention window. Keep the pruning window longer than any expected downtime — if your node is down longer than the window, it may become corrupted while trying to catch up:
+
+```yaml
+# In validator-values.yaml — example retaining 30 days of history
+participant:
+  pruning:
+    enabled: true
+    retention: 30d
+```
+
+See the [pruning guide](/global-synchronizer/operations/backups) for full details.
+
+### Volume ownership
+
+The validator containers run as non-root user 1001:1001. If your storage provider does not honour the `fsGroup` security context, add an init container to fix volume ownership for the `/domain-upgrade-dump` volume:
+
+```yaml
+# In validator-values.yaml
+initContainers:
+  - name: fix-volume-permissions
+    image: busybox
+    command: ["sh", "-c", "chown -R 1001:1001 /domain-upgrade-dump"]
+    volumeMounts:
+      - name: domain-upgrade-dump
+        mountPath: /domain-upgrade-dump
+```
+
+Apply the same pattern for the `/participant-bootstrapping-dump` volume when recovering from an identities backup.

@@ -1,0 +1,151 @@
+---
+title: "Validator Onboarding Process for Canton Network"
+sidebarTitle: "Onboarding"
+description: "Learn how to apply for validator membership, get your IP allowlisted, obtain an onboarding secret, and go live on DevNet, TestNet, or MainNet."
+---
+
+Joining the Canton Network as a validator requires coordinating with a Super Validator (SV) sponsor who vouches for your node and proposes your egress IP to the other SV operators. This page walks you through every step of that process, from your initial application through to a live, connected node.
+
+<CardGroup cols={3}>
+  <Card title="DevNet" icon="flask">
+    Open to any node. Resets every 3 months. Ideal for experimentation and testing upgrades before they reach MainNet.
+  </Card>
+  <Card title="TestNet" icon="vial">
+    Requires Tokenomics Committee approval. Resets every 3–6 months (never at the same time as DevNet). Use it to test composed applications.
+  </Card>
+  <Card title="MainNet" icon="globe">
+    Requires Tokenomics Committee approval. Never resets. The only environment where on-chain data is permanently preserved.
+  </Card>
+</CardGroup>
+
+<Note>
+If you only want to run a validator node and have no application to deploy, you can practise on DevNet and then go straight to MainNet. If you are building or testing an application, we recommend running a node on all three environments.
+</Note>
+
+## Apply for MainNet or TestNet access
+
+To join TestNet or MainNet, you must first be approved by the **Tokenomics Committee** of the Canton Foundation. Submit your application at [https://sync.global/validator-request/](https://sync.global/validator-request/). DevNet does not require formal approval, but still requires IP allowlisting.
+
+## Onboarding steps
+
+Follow these steps for **each network** you want to join. You will need a separate static egress IP address for each network.
+
+<Steps>
+  <Step title="Provide your egress IP to your SV sponsor">
+    Share your validator node's static egress IP address with your sponsoring Super Validator. Each network requires a distinct IP address — you cannot reuse the same IP across DevNet, TestNet, and MainNet.
+
+    <Note>
+    If you are running a validator on a local laptop without a static IP, some SV sponsors offer VPN access as an alternative. This option may be removed in the future.
+    </Note>
+  </Step>
+
+  <Step title="Wait for SVs to adopt the new allowlist">
+    After your sponsor proposes your IP to the other SV operators, they each must approve and deploy the updated allowlist. This process typically takes **2–7 days**.
+
+    Once you believe your IP has been added, verify it by running the following commands **from the same machine or cluster that will host your validator node**.
+
+    First, confirm your current egress IP matches what you submitted:
+
+    ```bash
+    curl -sSL http://checkip.amazonaws.com
+    ```
+
+    Then check which Scan instances are reachable (requires `jq`):
+
+    ```bash
+    # Example shown for MainNet — adjust the seed URL for DevNet or TestNet
+    (set -o pipefail
+    CURL='curl -fsS -m 5 --connect-timeout 5'
+    for url in $($CURL https://scan.sv-1.global.canton.network.sync.global/api/scan/v0/scans | jq -r '.scans[].scans[].publicUrl'); do
+      echo -n "$url: "
+      $CURL "$url"/api/scan/version | jq -r '.version'
+    done)
+    ```
+
+    If every SV responds without a timeout, all operators have allowlisted your IP. Any timeouts indicate that specific SV has not yet added you.
+
+    You can also verify sequencer connectivity (requires `jq` and `grpcurl`):
+
+    ```bash
+    (set -o pipefail
+    for url in $(curl -fsS -m 5 --connect-timeout 5 https://scan.sv-1.global.canton.network.sync.global/api/scan/v0/dso-sequencers | jq -r '.domainSequencers[].sequencers[].url | sub("https://"; "")'); do
+      echo -n "$url: "
+      grpcurl --max-time 10 "$url":443 grpc.health.v1.Health/Check
+    done)
+    ```
+
+    Sequencers that have allowlisted your IP return `"status": "SERVING"`.
+
+    <Note>
+    The default configuration requires connectivity to at least 2/3 of SVs for both Scan and sequencer endpoints. You can optionally configure a single trusted SV at the cost of losing BFT integrity guarantees.
+    </Note>
+  </Step>
+
+  <Step title="Obtain an onboarding secret from your SV sponsor">
+    Your SV sponsor must generate an **onboarding secret** for you. This secret is:
+    - **One-time use** — it cannot be reused once consumed.
+    - **Valid for 48 hours** for TestNet and MainNet secrets issued by your sponsor.
+    - **Valid for 1 hour** for self-served DevNet secrets.
+
+    If your secret expires before you complete deployment, request a new one from your sponsor.
+
+    <Note>
+    On DevNet only, you can generate your own onboarding secret without contacting your sponsor. Replace `SPONSOR_SV_URL` with the SV app URL (e.g. `https://sv.sv-1.dev.global.canton.network.sync.global`):
+
+    ```bash
+    curl -X POST SPONSOR_SV_URL/api/sv/v0/devnet/onboard/validator/prepare
+    ```
+
+    Make sure to use the SV **app** URL (starting with `sv.`), not the Scan URL (starting with `scan.`).
+    </Note>
+  </Step>
+
+  <Step title="Deploy your validator node">
+    With your IP allowlisted and onboarding secret in hand, deploy your node using one of the supported methods:
+
+    <CardGroup cols={2}>
+      <Card title="Docker Compose" icon="docker" href="/global-synchronizer/deployment/docker-compose">
+        Deploy on a Linux or macOS VM or local machine. Best for development and lightweight production use.
+      </Card>
+      <Card title="Kubernetes" icon="dharmachakra" href="/global-synchronizer/deployment/kubernetes">
+        Deploy using Helm charts on a Kubernetes cluster. Recommended for production workloads.
+      </Card>
+    </CardGroup>
+
+    During deployment, ensure all outbound traffic from your validator to the SV nodes exits through the egress IP you registered.
+  </Step>
+
+  <Step title="Verify your node is live">
+    After deployment, log in to your wallet UI to confirm your validator has onboarded successfully:
+    - **Docker Compose**: open [http://wallet.localhost](http://wallet.localhost) and log in as `administrator`.
+    - **Kubernetes**: open `https://wallet.validator.YOUR_HOSTNAME` and log in with your configured OIDC user.
+
+    A successful login to the wallet confirms your node has connected to the network and completed onboarding.
+  </Step>
+</Steps>
+
+## Access the Canton Coin Scan web UI
+
+If you want to browse the Scan web UI from a laptop, you need either a static IP (same as your validator egress IP) or VPN access provided by one of the SVs. Laptops typically use dynamic IPs that are not allowlisted, so Scan is not yet fully publicly accessible.
+
+## Stay connected with the operator community
+
+After your node is live, join the validator operator community to receive upgrade announcements and coordinate with other operators.
+
+### Slack
+
+Join the `#validator-operations` channel in the Canton Foundation Slack workspace via Slack Connect:
+[https://daholdings.slack.com/archives/C08AP9QR7K4](https://daholdings.slack.com/archives/C08AP9QR7K4)
+
+Your workspace may allow you to browse to this channel directly, or you can ask your SV sponsor to send you an invitation.
+
+### Mailing lists
+
+Create an account at [https://groups.io/](https://groups.io/), then log in at [https://lists.sync.global/](https://lists.sync.global/) to subscribe to any of these lists:
+
+| List | Purpose |
+|------|---------|
+| [main](https://lists.sync.global/g/main/messages) | General Canton Network information |
+| [cip-announce](https://lists.sync.global/g/cip-announce/messages) | New Canton Improvement Proposals |
+| [tokenomics-announce](https://lists.sync.global/g/tokenomics-announce/messages) | Tokenomics Committee announcements, including new validator approvals |
+| [validator-announce](https://lists.sync.global/g/validator-announce/messages) | Announcements specifically for validator operators |

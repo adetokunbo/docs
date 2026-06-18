@@ -1,0 +1,304 @@
+{
+  "projectType": "framework",
+  "projectName": "Canton",
+  "projectDescription": "Canton is a privacy-first, multi-party blockchain platform built on Daml smart contracts that enables regulatory-grade tokenization and composable decentralized applications via its Global Synchronizer network.",
+  "theme": "maple",
+  "primaryColor": "#040404",
+  "lightColor": null,
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Overview",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "core-concepts"
+            ]
+          },
+          {
+            "group": "Why Canton",
+            "pages": [
+              "overview/the-problem",
+              "overview/cantons-solution",
+              "overview/use-cases"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "overview/architecture",
+              "overview/privacy-model",
+              "overview/ledger-model",
+              "overview/trust-model",
+              "overview/global-synchronizer"
+            ]
+          },
+          {
+            "group": "Canton Coin",
+            "pages": [
+              "overview/canton-coin",
+              "overview/tokenomics",
+              "overview/governance"
+            ]
+          },
+          {
+            "group": "Resources",
+            "pages": [
+              "overview/glossary",
+              "overview/support"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "App Development",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "appdev/choose-your-path",
+              "appdev/whats-new",
+              "appdev/quickstart"
+            ]
+          },
+          {
+            "group": "Daml Smart Contracts",
+            "pages": [
+              "appdev/daml/dev-environment",
+              "appdev/daml/language-fundamentals",
+              "appdev/daml/contract-templates",
+              "appdev/daml/choices-and-authorization",
+              "appdev/daml/design-patterns",
+              "appdev/daml/testing"
+            ]
+          },
+          {
+            "group": "Building Applications",
+            "pages": [
+              "appdev/building/app-architecture",
+              "appdev/building/backend-dev",
+              "appdev/building/frontend-dev",
+              "appdev/building/json-api",
+              "appdev/building/canton-coin-integration",
+              "appdev/building/observability"
+            ]
+          },
+          {
+            "group": "Testing & Deployment",
+            "pages": [
+              "appdev/deployment/testing-strategies",
+              "appdev/deployment/localnet",
+              "appdev/deployment/deployment-progression",
+              "appdev/deployment/ci-cd"
+            ]
+          },
+          {
+            "group": "Smart Contract Upgrades",
+            "pages": [
+              "appdev/upgrades/overview",
+              "appdev/upgrades/writing-upgrades",
+              "appdev/upgrades/testing-upgrades",
+              "appdev/upgrades/deployment"
+            ]
+          },
+          {
+            "group": "Troubleshooting",
+            "pages": [
+              "appdev/faq",
+              "appdev/troubleshooting",
+              "appdev/error-codes"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Global Synchronizer",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "global-synchronizer/overview",
+              "global-synchronizer/validator-roles",
+              "global-synchronizer/installing-sdk"
+            ]
+          },
+          {
+            "group": "Validator Deployment",
+            "pages": [
+              "global-synchronizer/deployment/onboarding",
+              "global-synchronizer/deployment/prerequisites",
+              "global-synchronizer/deployment/docker-compose",
+              "global-synchronizer/deployment/kubernetes",
+              "global-synchronizer/deployment/configuration"
+            ]
+          },
+          {
+            "group": "Production Operations",
+            "pages": [
+              "global-synchronizer/operations/monitoring",
+              "global-synchronizer/operations/upgrades",
+              "global-synchronizer/operations/backups",
+              "global-synchronizer/operations/security",
+              "global-synchronizer/operations/key-management"
+            ]
+          },
+          {
+            "group": "Extension Synchronizers",
+            "pages": [
+              "global-synchronizer/extensions/private-synchronizers",
+              "global-synchronizer/extensions/hybrid-pattern",
+              "global-synchronizer/extensions/linking-validators"
+            ]
+          },
+          {
+            "group": "Canton Console",
+            "pages": [
+              "global-synchronizer/console/overview",
+              "global-synchronizer/console/essential-commands",
+              "global-synchronizer/console/scripting"
+            ]
+          },
+          {
+            "group": "Troubleshooting",
+            "pages": [
+              "global-synchronizer/faq",
+              "global-synchronizer/troubleshooting",
+              "global-synchronizer/error-codes"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Integrations",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "integrations/overview",
+              "integrations/integration-patterns",
+              "integrations/ecosystem"
+            ]
+          },
+          {
+            "group": "dApp SDK",
+            "pages": [
+              "integrations/dapp-sdk/overview",
+              "integrations/dapp-sdk/usage",
+              "integrations/dapp-sdk/wallet-provider",
+              "integrations/dapp-sdk/best-practices"
+            ]
+          },
+          {
+            "group": "Wallet Gateway",
+            "pages": [
+              "integrations/wallet-gateway/overview",
+              "integrations/wallet-gateway/configuration",
+              "integrations/wallet-gateway/usage",
+              "integrations/wallet-gateway/signing-providers"
+            ]
+          },
+          {
+            "group": "Wallet & Exchanges",
+            "pages": [
+              "integrations/wallet/guidance",
+              "integrations/wallet/exchange-integration",
+              "integrations/wallet/proof-of-transfer"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "SDKs & APIs",
+        "groups": [
+          {
+            "group": "SDKs",
+            "pages": [
+              "sdks/overview",
+              "sdks/daml-sdk",
+              "sdks/wallet-sdk"
+            ]
+          },
+          {
+            "group": "Language Bindings",
+            "pages": [
+              "sdks/bindings/java",
+              "sdks/bindings/javascript",
+              "sdks/bindings/community"
+            ]
+          },
+          {
+            "group": "CLI Tools",
+            "pages": [
+              "sdks/cli/dpm",
+              "sdks/cli/canton-console",
+              "sdks/cli/daml-script",
+              "sdks/cli/daml-shell"
+            ]
+          },
+          {
+            "group": "API Reference",
+            "pages": [
+              "sdks/api/ledger-api",
+              "sdks/api/json-api",
+              "sdks/api/admin-api",
+              "sdks/api/splice-apis",
+              "sdks/api/scan-api"
+            ]
+          },
+          {
+            "group": "Development Tools",
+            "pages": [
+              "sdks/tools/daml-studio",
+              "sdks/tools/localnet",
+              "sdks/tools/sandbox",
+              "sdks/tools/pqs"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Daml smart contracts with explicit authorization and privacy-by-default",
+    "Global Synchronizer for cross-party atomic transactions",
+    "Canton Coin (CC) native utility token and tokenomics",
+    "Validator node deployment (Docker Compose and Kubernetes)",
+    "Ledger API (gRPC and JSON/HTTP) for application integration",
+    "dApp SDK and Wallet Gateway for wallet integrations",
+    "Participant Query Store (PQS) for SQL-based contract queries",
+    "Smart contract upgrades with backwards-compatibility guarantees",
+    "Multi-synchronizer and extension synchronizer support",
+    "Canton Name Service (CNS) for human-readable party addresses"
+  ],
+  "publicApiSurface": [
+    "POST /v2/commands/submit-and-wait",
+    "POST /v2/commands/submit-and-wait-for-transaction",
+    "POST /v2/state/active-contracts",
+    "GET /v2/state/ledger-end",
+    "POST /v2/updates",
+    "GET /v2/parties",
+    "POST /v2/parties",
+    "POST /v2/dars",
+    "GET /v2/packages",
+    "POST /v2/interactive-submission/prepare",
+    "POST /v2/interactive-submission/execute",
+    "CommandService.SubmitAndWait (gRPC)",
+    "CommandSubmissionService.Submit (gRPC)",
+    "StateService.GetActiveContracts (gRPC)",
+    "UpdateService.GetUpdates (gRPC)",
+    "GET /v0/dso-party-id (Scan API)",
+    "POST /v0/holdings/state (Scan API)",
+    "GET /v0/ans-entries (Scan API)",
+    "POST /v0/wallet/transfer-offers (Wallet External API)",
+    "GET /registry/metadata/v1/instruments (Token Metadata Service)",
+    "POST /registry/transfer-instruction/v1/transfer-factory",
+    "dApp SDK: connect(), disconnect(), prepareExecute()",
+    "Wallet Gateway: User API, Signing API, dApp API",
+    "daml build / daml test / daml deploy (Daml CLI)",
+    "dpm install / dpm publish (Daml Package Manager)"
+  ]
+}

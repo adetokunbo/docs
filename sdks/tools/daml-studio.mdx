@@ -1,0 +1,147 @@
+---
+title: "Daml Studio VS Code Extension Setup and Features"
+sidebarTitle: "Daml Studio"
+description: "Install and configure the Daml Studio VS Code extension for Daml syntax highlighting, real-time type checking, and interactive script results."
+---
+
+Daml Studio is the Visual Studio Code extension for Daml development. It provides real-time compiler feedback as you write Daml code — type errors, syntax highlighting, go-to-definition navigation, and integrated script results that update as you edit. You launch it from any Daml project with `dpm studio`.
+
+## Installation
+
+### Via dpm (Recommended)
+
+The extension installs automatically when you set up the Daml SDK. Launch VS Code with the extension activated from your project directory:
+
+```bash
+dpm studio
+```
+
+This opens VS Code with the Daml extension running and your project loaded. Requires VS Code 1.87 or later.
+
+### From the VS Code Marketplace
+
+You can also install the extension manually:
+
+<Steps>
+  <Step title="Open the Extensions panel">
+    Press `Ctrl+Shift+X` (Windows/Linux) or `Cmd+Shift+X` (macOS).
+  </Step>
+  <Step title="Search for Daml">
+    Type "Daml" in the search box and select the Digital Asset Daml extension.
+  </Step>
+  <Step title="Install">
+    Click **Install**. After installation, make sure the Daml SDK is on your `PATH` so the extension can find the compiler.
+  </Step>
+</Steps>
+
+## Features
+
+### Syntax Highlighting
+
+Daml files (`.daml`) receive full syntax highlighting for keywords, types, template definitions, choices, and expressions. The color scheme follows your active VS Code theme.
+
+### Type Checking and Inline Errors
+
+The extension runs the Daml compiler in the background as you type. Type errors, missing imports, and authorization issues appear as red squiggles in the editor. Hover over any error to see the full diagnostic message.
+
+The same errors that `dpm build` would raise appear inline, including any additional warnings configured through `build-options` in your `daml.yaml`.
+
+### Go-to-Definition
+
+Press `F12` (or `Ctrl+Click` / `Cmd+Click`) on any identifier to jump to its definition. This works across files within the same package, across packages in a multi-package project, and for standard library functions.
+
+To peek at a definition inline without navigating away, press `Alt+F12` (macOS: `⌥F12`).
+
+### Find All References
+
+Right-click any identifier and select **Find All References** to see every usage across your project.
+
+### Hover Tooltips
+
+Hover over any expression to see its inferred type and source location. Hover over a type to see its source location.
+
+### Code Navigation
+
+- **Outline view** — The sidebar shows the structure of the current file: templates, choices, functions, and type definitions
+- **Breadcrumbs** — The editor header shows the current module path and definition name
+
+### Script Results
+
+Above every top-level Daml Script function, a **Script results** code lens appears. Click it to run the script and see results in a side panel. The panel updates in real time as you edit the script.
+
+The results panel has two views:
+
+- **Table view** — Active contracts at the end of the script, with columns indicating which parties can see each contract. Toggle **Show archived** to include archived contracts. Use **Show detailed disclosure** to see the reason a party can see a contract (S = signatory, O = observer, W = witness, D = divulged).
+- **Transaction view** — Every transaction in order, with sub-transactions, event IDs, and party visibility. Useful for debugging authorization failures and multi-party flows.
+
+### Daml Snippets
+
+The extension provides autocomplete snippets for common Daml patterns. Typing the start of a keyword like `template` or `choice` shows snippet completions. You can add custom snippets by creating a `daml.json` snippet file following VS Code's [user-defined snippets](https://code.visualstudio.com/docs/editor/userdefinedsnippets) format.
+
+### Multi-Package Support
+
+When you open a directory containing a `multi-package.yaml`, Daml Studio creates a separate compiler environment for each package and enables **Jump to Definition** across packages. Each package uses the SDK version in its own `daml.yaml`.
+
+Changes to a dependency's DAR file (after running `dpm build` on it) trigger a reload of any downstream package environments. Add transitive dependency DARs to the `dars:` field in `multi-package.yaml` if you want Jump to Definition to reach into them:
+
+```yaml
+packages:
+  - contracts
+  - tests
+dars:
+  - ./external-libs/some-library-1.0.0.dar
+```
+
+### Automatic SDK Installation
+
+If you open a `.daml` file for a package whose SDK version is not installed, the extension shows a notification prompting you to install it. The notification displays installation progress and includes a cancel button.
+
+## Troubleshooting
+
+**Extension not loading when opening a `.daml` file:**
+
+- Verify the SDK is installed: `dpm version --active`
+- Confirm the `daml` binary is on your `PATH`
+- Reload VS Code: `Ctrl+Shift+P` → "Reload Window"
+- Check the Output panel (View → Output, select "Daml Language Server") for error messages
+
+**SDK version mismatch errors after upgrading:**
+
+- Run `dpm install package` to download the version pinned in `daml.yaml`
+- Close and reopen VS Code to pick up the new SDK
+
+**Slow performance on large projects:**
+
+- Run `dpm build` first so the compiler can reuse cached artifacts
+- Close files you are not actively editing
+- Disable Multi-IDE support in extension settings if you only have a single-package project
+
+**Script Results error: "Error loading webview":**
+
+This occurs when multiple VS Code instances are open in the same project. Close all VS Code windows and kill remaining processes:
+
+```bash
+# macOS / Linux
+killall code
+```
+
+Then reopen VS Code.
+
+## Extension Settings
+
+Configure the extension in VS Code Settings (search for "Daml"):
+
+| Setting | Default | Description |
+|---|---|---|
+| `Autorun All Tests` | `false` | Run all scripts when a file opens, instead of waiting for manual runs |
+| `Extra Arguments` | — | Additional arguments passed to `damlc ide` (prefer `build-options` in `daml.yaml`) |
+| `Log Level` | `Warning` | Logging threshold for the Daml language server |
+| `Multi Package Ide Support` | `true` | Enable multi-package project support |
+| `Telemetry` | Consent popup | Controls whether Daml usage data is sent to Digital Asset |
+
+## Related Pages
+
+- [dpm CLI reference](/sdks/cli/dpm) — `dpm studio` command and flags
+- [Daml SDK](/sdks/daml-sdk) — SDK installation and component overview
+- [Daml Script](/sdks/cli/daml-script) — Writing and visualizing test scripts
+- [Development environment setup](/appdev/daml/dev-environment) — Complete guide for setting up a Daml development environment

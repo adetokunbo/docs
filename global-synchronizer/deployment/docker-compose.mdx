@@ -1,0 +1,195 @@
+---
+title: "Deploy a Validator Node with Docker Compose"
+sidebarTitle: "Docker Compose"
+description: "Step-by-step guide to deploying a Canton Network validator node on a VM or local machine using Docker Compose, including auth and traffic configuration."
+---
+
+Docker Compose lets you run a complete Canton validator node — including the wallet UI and CNS UI — on any Linux or macOS machine. This approach is well-suited for application development and for operators who prefer a lightweight deployment model without Kubernetes overhead.
+
+<Warning>
+The default Docker Compose deployment uses self-signed tokens for authentication. Anyone with network access to your machine can log in to your wallet as any user. **Always configure proper OAuth authentication before exposing your node to any external network.** See [Configuring authentication](#configuring-authentication) below.
+</Warning>
+
+Keep these production caveats in mind:
+
+- The deployment does **not** include a monitoring stack. For production monitoring, consider the [Kubernetes deployment](/global-synchronizer/deployment/kubernetes).
+- There is no built-in TLS or external ingress. Do not expose the Docker Compose ports to the internet.
+- Docker Compose will restart crashed containers and supports backup and restore, but is less operationally robust than a cloud-based Kubernetes deployment.
+- Keep your node running continuously to avoid missing rewards and to prevent ledger catch-up delays after downtime.
+
+## Before you begin
+
+Complete the [prerequisites](/global-synchronizer/deployment/prerequisites) and [onboarding](/global-synchronizer/deployment/onboarding) steps first. You will need:
+
+- A static egress IP (or VPN access) already allowlisted by your SV sponsor.
+- An **onboarding secret** from your SV sponsor (valid for 48 hours; 1 hour on DevNet).
+- The following network parameters:
+  - `MIGRATION_ID` — the current migration ID for the target network. Find it at [https://sync.global/sv-network/](https://sync.global/sv-network/). For new nodes on splice 0.6.8 or later, this flag is optional and can be omitted.
+  - `SPONSOR_SV_URL` — the SV app URL of your sponsor (e.g. `https://sv.sv-1.global.canton.network.sync.global`).
+  - `ONBOARDING_SECRET` — the secret provided by your sponsor.
+
+<Warning>
+**If you lose your keys, you lose access to your Canton Coins.** Back up your node identities and databases regularly. Super Validators can help you recover Canton Coin from an identities backup, but they cannot recover data from applications they are not involved in. See [Backups](/global-synchronizer/operations/backups) for details.
+</Warning>
+
+## Deploy your node
+
+<Steps>
+  <Step title="Download and extract the release bundle">
+    Download the release bundle for your target network and extract it:
+
+    ```bash
+    # Replace VERSION with the version for your target network
+    tar xzvf VERSION_splice-node.tar.gz
+    ```
+
+    The bundle includes the Docker Compose files, startup scripts, and sample configurations.
+  </Step>
+
+  <Step title="Navigate to the validator directory">
+    ```bash
+    cd splice-node/docker-compose/validator
+    ```
+  </Step>
+
+  <Step title="Set the image tag environment variable">
+    ```bash
+    # Replace VERSION with your target version
+    export IMAGE_TAG=VERSION
+    ```
+  </Step>
+
+  <Step title="Configure an HTTP proxy (if required)">
+    If your environment requires an HTTP forward proxy for egress, open `splice-node/docker-compose/validator/compose.yaml` and set the `https.proxyHost` and `https.proxyPort` JVM options in the `JAVA_TOOL_OPTIONS` environment variable for both the `validator` and `participant` services:
+
+    ```yaml
+    services:
+      validator:
+        environment:
+          - JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=your.proxy.host -Dhttps.proxyPort=your_proxy_port
+      participant:
+        environment:
+          - JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=your.proxy.host -Dhttps.proxyPort=your_proxy_port
+    ```
+
+    To bypass the proxy for specific hosts (e.g. local services), add `http.nonProxyHosts` using a `|`-separated list of patterns:
+
+    ```yaml
+    services:
+      validator:
+        environment:
+          - JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=your.proxy.host -Dhttps.proxyPort=your_proxy_port -Dhttp.nonProxyHosts=localhost|127.0.0.1|*.internal|10.*
+    ```
+
+    <Note>
+    Proxy authentication is not currently supported. The `http.nonProxyHosts` property uses the standard Java `nonProxyHosts` grammar: `*` is a wildcard, patterns are case-insensitive, and matching is done against the raw host string without DNS resolution.
+    </Note>
+  </Step>
+
+  <Step title="Start the validator node">
+    Run the startup script with your network parameters:
+
+    ```bash
+    ./start.sh -s "<SPONSOR_SV_URL>" -o "<ONBOARDING_SECRET>" -p "<party_hint>" -m "<MIGRATION_ID>" -w
+    ```
+
+    | Flag | Description |
+    |------|-------------|
+    | `-s` | Your SV sponsor's app URL |
+    | `-o` | Your onboarding secret (pass `-o ""` on subsequent restarts) |
+    | `-p` | Party hint — used as the prefix of your validator administrator party ID. Must be in the format `<organization>-<function>-<enumerator>`, e.g. `myCompany-myWallet-1`. **This cannot be changed after initial deployment.** |
+    | `-m` | Migration ID (optional for new nodes on v0.6.8+; required for existing nodes) |
+    | `-w` | Wait until the node is ready before returning |
+
+    Startup may take a few minutes. To stop the node later, run `./stop.sh`. On subsequent starts, pass `-o ""` since the secret is consumed on first use.
+  </Step>
+</Steps>
+
+## Verify your deployment
+
+Once the node is running, open your browser and log in to the wallet UI at [http://wallet.localhost](http://wallet.localhost). The default administrator username is `administrator`. Enter that name in the username field and click **Log in**. You should see the administrator wallet.
+
+<Note>
+Docker Compose uses `.localhost` subdomains. Some browsers handle these inconsistently. If you have trouble, try Firefox or Chrome. For scripts or programs making API calls, you may need to set the `Host` header explicitly (e.g. `Host: wallet.localhost`).
+</Note>
+
+You can also open the CNS UI at [http://ans.localhost](http://ans.localhost) to register a Canton Name Service entry.
+
+### Accessing the Ledger API
+
+| API | Endpoint |
+|-----|----------|
+| JSON Ledger API | `json-ledger-api.localhost:80` |
+| gRPC Ledger API | `grpc-ledger-api.localhost:80` |
+
+Some clients require you to set the `Host` header explicitly for `.localhost` resolution to work correctly.
+
+## Configuring authentication
+
+<Warning>
+The default deployment uses self-signed tokens. For any production use, configure OAuth authentication as described below. Without it, anyone with access to your machine or network interface can authenticate as any user.
+</Warning>
+
+Set up an OpenID Connect (OIDC) provider and configure the callback URLs `http://wallet.localhost` and `http://ans.localhost`. Then set the following environment variables in the `.env` file in the validator directory:
+
+| Variable | Description |
+|----------|-------------|
+| `AUTH_URL` | Base URL of your OIDC provider (used to discover `openid-configuration` and `jwks.json`) |
+| `AUTH_JWKS_URL` | URL of your OIDC provider's JWK Set document (typically `${AUTH_URL}/.well-known/jwks.json`) |
+| `AUTH_WELLKNOWN_URL` | URL of your OIDC provider's discovery document (typically `${AUTH_URL}/.well-known/openid-configuration`) |
+| `LEDGER_API_AUTH_AUDIENCE` | Audience for the participant ledger API (e.g. `https://ledger_api.example.com`) |
+| `LEDGER_API_AUTH_SCOPE` | Scope for the participant ledger API. Optional. |
+| `VALIDATOR_AUTH_AUDIENCE` | Audience for the validator backend API (e.g. `https://validator.example.com`) |
+| `VALIDATOR_AUTH_CLIENT_ID` | OAuth client ID for the validator app backend |
+| `VALIDATOR_AUTH_CLIENT_SECRET` | OAuth client secret for the validator app backend |
+| `LEDGER_API_ADMIN_USER` | Must match the `sub` field of JWTs issued for the validator app (often `CLIENT_ID@clients`) |
+| `WALLET_ADMIN_USER` | Full user ID of the wallet administrator (e.g. `auth0|43b68e1e4978b000cefba352`) |
+| `WALLET_UI_CLIENT_ID` | OAuth client ID for the wallet UI |
+| `ANS_UI_CLIENT_ID` | OAuth client ID for the CNS UI |
+| `CONTACT_POINT` | Your contact details (Slack username or email) — visible to other node operators. Optional. |
+
+Once the `.env` file is configured, restart with the `-a` flag to enable authentication:
+
+```bash
+./start.sh -s "<SPONSOR_SV_URL>" -o "" -p "<party_hint>" -m "<MIGRATION_ID>" -w -a
+```
+
+If you are migrating an existing unauthenticated deployment, the validator operator user is migrated automatically. Other onboarded users must be manually re-associated with their party IDs using the validator's user management API.
+
+## Configuring automatic traffic purchases
+
+By default your node automatically purchases sequencer traffic on a pay-as-you-go basis. To tune the traffic purchase settings, set the relevant environment variables in your `.env` file or pass them to `start.sh`. Refer to the [configuration reference](/global-synchronizer/deployment/configuration) for the available parameters.
+
+## Configuring wallet sweeps
+
+You can configure your node to automatically sweep funds out of a party when its balance exceeds a threshold:
+
+```yaml
+services:
+  validator:
+    environment:
+      - |
+        ADDITIONAL_CONFIG_WALLET_SWEEP=
+          canton.validator-apps.validator_backend.wallet-sweep {
+            "<senderPartyId>" {
+              max-balance-usd = 1000
+              min-balance-usd = 100
+              receiver = "<receiverPartyId>"
+              use-transfer-preapproval = false
+            }
+          }
+```
+
+Set `use-transfer-preapproval = true` only if the receiver has set up a transfer preapproval contract. Otherwise, use `false` to create transfer offers that the receiver must manually accept.
+
+## Integrating with systemd
+
+To manage the validator as a systemd service, create a service unit that calls `start.sh` with the correct arguments. Because `start.sh` calls `docker compose up --detach` and exits immediately, set `RemainAfterExit=true` in your service unit so systemd does not stop the containers when the script exits:
+
+```ini
+[Service]
+ExecStart=/path/to/splice-node/docker-compose/validator/start.sh -s "..." -o "" -p "..." -w -a
+RemainAfterExit=true
+```
+
+Alternatively, remove the `-d`/`--detach` flag from inside the `start.sh` script so the process stays in the foreground.

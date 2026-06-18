@@ -1,0 +1,381 @@
+---
+title: "Cryptographic Key Management for Canton Validators"
+sidebarTitle: "Key Management"
+description: "Manage Canton validator cryptographic keys: list, rotate, generate, restrict usage, configure KMS providers, and handle namespace key delegation securely."
+---
+
+Your Canton validator node uses several cryptographic keys for different purposes — establishing node identity, signing protocol messages, authenticating to sequencers, and encrypting data. Understanding how to manage these keys helps you maintain a secure and operational validator, especially when rotating keys, integrating with an external KMS, or recovering from incidents.
+
+## Key types in Canton
+
+Canton participants use four categories of keys:
+
+| Key type | Usage | Rotatable? |
+|----------|-------|-----------|
+| Namespace key | Defines node identity; signs topology transactions | Intermediate only (root cannot be rotated) |
+| Protocol signing key | Signs protocol messages during synchronisation | Yes |
+| Sequencer authentication key | Authenticates the node to sequencers | Yes |
+| Encryption key | Encrypts messages | Yes |
+
+<Warning>
+The root namespace key **cannot be rotated**. If you need to change your node's namespace, you must create an entirely new participant, recreate all parties, and transfer all contracts. This is an expensive and disruptive operation. Protect your root namespace key carefully.
+</Warning>
+
+## Listing keys
+
+To view the public keys stored in your node's vault, connect to the Canton console and run:
+
+```scala
+// List all public keys
+participant1.keys.public.list()
+
+// List all private keys
+participant1.keys.secret.list()
+
+// List keys authorised for use on a specific synchronizer
+participant1.keys.public.list(filterDomain = synchronizerId)
+```
+
+## Rotating keys
+
+### Rotate all keys at once
+
+The following command rotates all keys on your node (except the root namespace key). It activates the new keys before deactivating the old ones to ensure continuous operation:
+
+```scala
+participant1.keys.secret.rotate_node_keys()
+```
+
+The old keys remain in the vault after rotation; they are deactivated but not deleted.
+
+<Note>
+Interleave key rotation with a database backup. After rotating, take a fresh backup so that your backup reflects the current key state. If you need to restore from backup, the backup must contain the keys that were active at the time the backup was taken.
+</Note>
+
+### Rotate a single key
+
+To rotate one specific key, provide its fingerprint:
+
+```scala
+participant1.keys.secret.rotate_node_key(keyFingerprint)
+```
+
+### Delete old keys
+
+After rotating and taking a backup, you can permanently delete deactivated keys from the vault:
+
+```scala
+participant1.keys.secret.delete_key(keyFingerprint)
+```
+
+<Warning>
+Only delete a key after it has been deactivated **and** after the node has been pruned past the deactivation timestamp. Deleting a key that is still needed to verify old signatures or decrypt old messages can cause irreversible data loss. This is especially critical for sequencer signing keys, where lagging participants may still need the old key to verify events.
+</Warning>
+
+## Generating keys with specific parameters
+
+To generate a new signing key with custom parameters:
+
+```scala
+// Generate a signing key restricted to protocol use only
+val newSigningKey = participant1.keys.secret.generate_signing_key(
+  name = "participant1-protocol-new",
+  usage = SigningKeyUsage.ProtocolOnly,
+)
+
+// Activate the new key
+participant1.topology.owner_to_key_mappings.propose(
+  member = participant1.id.member,
+  keys = NonEmpty(Seq, newSigningKey),
+)
+```
+
+To generate a new encryption key:
+
+```scala
+val newEncKey = participant1.keys.secret.generate_encryption_key(
+  name = "participant1-encryption-new",
+)
+```
+
+## Signing key usage restrictions
+
+You can restrict signing keys to specific purposes to limit the impact of a key compromise:
+
+| Usage restriction | Purpose |
+|-------------------|---------|
+| `NamespaceOnly` | Signs topology transactions only |
+| `SequencerAuthenticationOnly` | Authenticates to sequencers only |
+| `ProtocolOnly` | Signs protocol messages only |
+| `All` | No restriction (default) |
+
+Specify the restriction at key generation time — you cannot change a key's usage after it has been created:
+
+```scala
+val key = participant1.keys.secret.generate_signing_key(
+  name = "participant1-signing-protocol",
+  usage = SigningKeyUsage.ProtocolOnly,
+)
+```
+
+To check the usage assigned to an existing key:
+
+```scala
+participant1.keys.public.list(filterFingerprint = "abc123...")
+```
+
+## Configuring cryptographic schemes
+
+Canton supports multiple cryptographic schemes. To restrict which schemes your node accepts and uses:
+
+```hocon
+canton.participants.participant1.crypto {
+  signing {
+    default = ec-dsa-p256
+    allowed = [ec-dsa-p256, ed-dsa-25519]
+  }
+  encryption {
+    default = rsa-2048-oaep-sha256
+    allowed = [rsa-2048-oaep-sha256]
+  }
+}
+```
+
+<Note>
+Every synchronizer enforces a minimum set of cryptographic schemes. If your node does not support that minimum set, it cannot connect to the synchronizer. Check the synchronizer's requirements before restricting your node's schemes.
+</Note>
+
+## KMS integration
+
+### Two modes of KMS usage
+
+Canton supports two ways to use a KMS:
+
+<CardGroup cols={2}>
+  <Card title="Envelope encryption" icon="envelope">
+    Canton generates keys internally. The KMS encrypts them at rest using a symmetric wrapper key. Keys are decrypted into memory on startup. Low performance impact, easy migration.
+  </Card>
+  <Card title="External key storage" icon="vault">
+    The KMS generates and stores keys. Canton never sees raw key material. All cryptographic operations go through the KMS. Maximum security, requires a fresh participant.
+  </Card>
+</CardGroup>
+
+### Configure envelope encryption (AWS)
+
+```hocon
+canton.participants.participant1.crypto {
+  kms {
+    type = aws
+    region = us-east-1
+    audit-logging = true
+  }
+  private-key-store.encryption {
+    type = kms
+    wrapper-key-id = "alias/canton-kms-wrapper-key"  # optional; auto-generated if omitted
+  }
+}
+```
+
+Both new and existing nodes support this mode — no fresh deployment required.
+
+### Configure envelope encryption (GCP)
+
+```hocon
+canton.participants.participant1.crypto {
+  kms {
+    type = gcp
+    location-id = us-east1
+    project-id = your-project-id
+    key-ring-id = your-key-ring
+    audit-logging = true
+  }
+  private-key-store.encryption {
+    type = kms
+    wrapper-key-id = "projects/your-project/locations/us-east1/keyRings/your-ring/cryptoKeys/wrapper-key/cryptoKeyVersions/1"
+  }
+}
+```
+
+### Configure external key storage
+
+External key storage must be configured **before the first startup** of the participant. You cannot migrate an existing participant to use external key storage without rebuilding it from scratch.
+
+```hocon
+canton.participants.participant1.crypto.provider = kms
+canton.participants.participant1.crypto.kms {
+  type = aws          # or gcp or driver
+  region = us-east-1
+  audit-logging = true
+}
+```
+
+When configured this way, Canton automatically generates all required keys in the KMS on first startup.
+
+### Rotating KMS wrapper keys (envelope encryption)
+
+```scala
+// Rotate to an automatically generated new wrapper key
+participant1.keys.secret.rotate_wrapper_key()
+
+// Rotate to a specific pre-generated wrapper key
+participant1.keys.secret.rotate_wrapper_key("alias/new-wrapper-key")
+```
+
+The old wrapper key is not deleted after rotation — it remains in the KMS until you explicitly remove it.
+
+### Rotating external KMS keys
+
+To rotate a specific key stored in the KMS to a pre-generated replacement:
+
+```scala
+val newKey = participant1.keys.secret.rotate_kms_node_key(
+  keyFingerprint,
+  newKmsKeyId,       // e.g. the ARN of the new KMS key
+  "participant1-signing-rotated",
+)
+```
+
+<Note>
+KMS providers do not automatically rotate asymmetric keys. You are responsible for periodically rotating external keys and interleaving rotation with backups.
+</Note>
+
+## Namespace key management
+
+### Intermediate namespace keys
+
+The root namespace key signs topology transactions that define your node's identity. To reduce exposure of the root key, create an intermediate signing key and delegate namespace signing to it:
+
+```scala
+// Create an intermediate key
+val intermediateKey = participant1.keys.secret.generate_signing_key(
+  name = "participant1-namespace-intermediate",
+  usage = SigningKeyUsage.NamespaceOnly,
+)
+
+// Delegate namespace signing to the intermediate key
+participant1.topology.namespace_delegations.propose_delegation(
+  namespace,
+  intermediateKey,
+  CanSignAllButNamespaceDelegations,
+)
+```
+
+This means day-to-day topology operations use the intermediate key, and the root key only needs to be accessible when creating or revoking intermediate key delegations.
+
+### Offline root namespace key
+
+For maximum security, you can generate the root namespace key in an air-gapped environment and never import it into your online node. The offline root key is used only to sign delegation certificates for intermediate keys.
+
+The general procedure:
+
+<Steps>
+  <Step title="Configure the node for manual identity initialisation">
+    Before first startup, set:
+
+    ```hocon
+    participant1.init.identity.type = manual
+    ```
+
+    The node starts the Admin API but waits for manual identity initialisation.
+  </Step>
+
+  <Step title="Generate an intermediate key on the online node">
+    ```scala
+    val key = participant1.keys.secret.generate_signing_key(
+      name = "NamespaceDelegation",
+      usage = SigningKeyUsage.NamespaceOnly,
+    )
+    participant1.keys.public.download_to(key.id, "/path/to/intermediate-key.pub")
+    ```
+  </Step>
+
+  <Step title="Transfer the public key to the offline site">
+    Use a trusted channel (authenticated file transfer, QR code, physical media) to bring the intermediate public key to your secure offline site.
+  </Step>
+
+  <Step title="Generate the root key and certificates offline">
+    Using the `scripts/offline-root-key` tools included in the Canton release bundle, generate the root key and create both the root delegation certificate and the intermediate delegation certificate on the offline machine.
+
+    Example using OpenSSL:
+
+    ```bash
+    # Generate root key
+    openssl ecparam -name prime256v1 -genkey -noout -outform DER -out root_private_key.der
+    openssl ec -inform der -in root_private_key.der -pubout -outform der -out root_public_key.der
+
+    # Create root delegation
+    scripts/offline-root-key/prepare-certs.sh \
+      --root-delegation \
+      --root-pub-key root_public_key.der \
+      --target-pub-key root_public_key.der \
+      --output root_namespace
+
+    openssl pkeyutl -rawin -inkey root_private_key.der -keyform DER -sign \
+      < root_namespace.hash > root_namespace.signature
+
+    scripts/offline-root-key/assemble-cert.sh \
+      --prepared-transaction root_namespace.prep \
+      --signature root_namespace.signature \
+      --signature-algorithm ecdsa256 \
+      --output root_namespace.cert
+    ```
+  </Step>
+
+  <Step title="Transfer certificates to the online node and import them">
+    Transfer only the certificates (never the root private key) to your online site, then import them:
+
+    ```scala
+    participant1.topology.transactions.load_single_from_file(
+      "root_namespace.cert",
+      TopologyStoreId.Authorized,
+    )
+    participant1.topology.transactions.load_single_from_file(
+      "intermediate_namespace.cert",
+      TopologyStoreId.Authorized,
+    )
+    ```
+  </Step>
+</Steps>
+
+### Revoking an intermediate key
+
+To revoke an intermediate namespace key, use the root key to sign a revocation certificate and import it:
+
+```scala
+// Prepare the revocation (done offline using the scripts)
+// Then import on the online node:
+participant1.topology.transactions.load_single_from_file(
+  "revocation.cert",
+  TopologyStoreId.Authorized,
+)
+```
+
+## Session key configuration
+
+Session keys reduce the number of expensive KMS calls during protocol execution. You can tune their lifetime:
+
+```scala
+// Increase session encryption key lifetime
+canton.participants.participant1.caching.session-encryption-key-cache {
+  enabled = true
+  sender-cache.expire-after-timeout = 30s
+  receiver-cache.expire-after-timeout = 30s
+}
+
+// Increase session signing key lifetime (KMS deployments only)
+canton.participants.participant1.crypto.kms.session-signing-keys {
+  enabled = true
+  key-validity-duration = 10m
+  key-eviction-period = 20m
+}
+```
+
+To disable session keys entirely (reduces performance, maximises security):
+
+```scala
+// Disable session encryption keys
+canton.participants.participant1.caching.session-encryption-key-cache.enabled = false
+
+// Disable session signing keys (KMS only)
+canton.participants.participant1.crypto.kms.session-signing-keys.enabled = false
+```

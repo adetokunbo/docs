@@ -1,0 +1,169 @@
+---
+title: "Integrating Canton Coin Payments into Your App"
+sidebarTitle: "Canton Coin"
+description: "Integrate Canton Coin payments into your application, manage traffic credits, and configure auto-top-up for validators."
+---
+
+Every transaction on the Global Synchronizer costs traffic. Canton Coin (CC) is the native currency you use to purchase traffic credits. As an application developer, you need to understand this relationship so your users' transactions go through without interruption — and, if your application involves payments between parties, you need to integrate with the Splice wallet system.
+
+## What is Canton Coin?
+
+Canton Coin is the native utility token of the Global Synchronizer. It is implemented through [Splice](https://github.com/canton-network/splice), the open-source infrastructure layer for decentralized Canton synchronizers.
+
+<CardGroup cols={2}>
+  <Card title="Buy Traffic" icon="bolt">
+    Convert CC into traffic credits so your validator can submit transactions.
+  </Card>
+  <Card title="Validator Rewards" icon="award">
+    Validators earn CC for operating infrastructure and processing transactions.
+  </Card>
+  <Card title="Application Rewards" icon="coins">
+    App providers earn CC based on usage, adding value to the Canton Network.
+  </Card>
+  <Card title="Governance" icon="landmark">
+    Super Validators stake CC to participate in synchronizer governance.
+  </Card>
+</CardGroup>
+
+<Note>
+CC balances and transaction history are publicly visible through the network's scan service. Unlike private application contract data, CC does not have Canton's privacy guarantees.
+</Note>
+
+## How Transaction Fees Work
+
+Traffic is Canton's term for transaction fees. You do not pay CC directly when submitting a transaction. Instead, your validator maintains a **traffic budget** measured in traffic credits. Each transaction deducts credits from this budget based on the transaction's size and complexity.
+
+<Steps>
+  <Step title="Top up">
+    Convert CC from your validator's wallet into traffic credits, adding them to your validator's traffic budget.
+  </Step>
+  <Step title="Submit transactions">
+    When your validator submits a transaction, traffic credits are deducted from the budget automatically.
+  </Step>
+</Steps>
+
+Traffic credits are non-transferable. Once CC is converted to traffic, those credits can only be consumed by transaction fees on that specific validator.
+
+### What Affects Traffic Cost
+
+- **Transaction size** — Larger payloads with more contract data or more involved parties cost more credits.
+- **Network conditions** — Costs may vary with network load.
+
+When a transaction is prepared involving an external party, an estimate of the traffic consumed can be provided up front.
+
+## The Auto-Top-Up Feature
+
+Validators can enable **auto-top-up** to automatically purchase traffic credits when the budget drops below a configured threshold. When auto-top-up is active, the validator converts CC to traffic credits without manual intervention.
+
+This is the recommended approach for App Providers. Without auto-top-up, you would need to monitor your traffic budget and manually trigger top-ups before it runs out. If the budget is exhausted, your validator's transactions will fail until more credits are added.
+
+<Warning>
+Auto-top-up requires that the validator's wallet holds sufficient CC. If the wallet balance is too low to purchase traffic, auto-top-up cannot proceed and transactions will start failing. Monitor your wallet balance alongside your traffic budget.
+</Warning>
+
+## Managing Traffic as an App Provider
+
+As an App Provider, your validator submits transactions on behalf of your application's parties. You are responsible for ensuring your validator has enough traffic credits to handle your application's transaction volume.
+
+<Accordion title="Estimating traffic usage">
+The best way to estimate traffic consumption is to run your application on DevNet or TestNet and measure actual usage. Monitor `daml_commands_submissions_total` and `canton_sequencer_client_submissions_sequencing_time` metrics from your validator's Prometheus endpoint.
+</Accordion>
+
+<Accordion title="Handling insufficient-traffic errors">
+If a transaction fails because of insufficient traffic, your backend should surface a clear error rather than silently retrying. The fix is to top up the traffic budget, not to retry the command. Retrying without resolving the traffic issue will produce the same failure.
+</Accordion>
+
+<Accordion title="Setting auto-top-up thresholds">
+Set the auto-top-up threshold high enough to absorb traffic spikes. A threshold that triggers replenishment at 20–30% of your average daily consumption gives the automatic process time to complete before you run out.
+</Accordion>
+
+## Obtaining Canton Coin
+
+How you get CC depends on your environment:
+
+| Environment | How to Get CC |
+|---|---|
+| **LocalNet** | Test CC is available automatically. No action needed. |
+| **DevNet** | Use the faucet (tap) to receive free test CC. Rate-limited, no real value. |
+| **TestNet** | Same faucet mechanism as DevNet. Test CC only. |
+| **MainNet** | Purchase CC from supported exchanges, earn through validator operations, or receive via direct transfer. |
+
+## Wallet Integration for In-App Payments
+
+If your application involves CC payments between parties — for example, a user paying for a license renewal — you integrate with the Splice wallet system. The cn-quickstart license renewal flow demonstrates the full pattern:
+
+```daml
+-- In License.daml: the Renew choice creates an AllocationRequest
+-- that the Splice wallet system recognizes and processes
+choice License_Renew : (ContractId LicenseRenewalRequest, ContractId AllocationRequest)
+  with
+    meta : TokenStandardMetadata
+  controller user
+  do
+    -- Creates a LicenseRenewalRequest that implements AllocationRequest
+    ...
+```
+
+The backend implementation in `LicenseApiImpl.java` exercises this choice:
+
+```java
+@Override
+public CompletableFuture<ResponseEntity<String>> renewLicense(
+        String contractId, String commandId, LicenseRenewRequest request) {
+    return auth.asAuthenticatedParty(party -> {
+        return damlRepository.findLicenseById(contractId).thenCompose(optContract -> {
+            var license = ensurePresent(optContract,
+                "License not found for contract %s", contractId);
+            License_Renew choice = new License_Renew(
+                toTokenStandardMetadata(request.getMeta().getData()));
+            return ledger.exerciseAndGetResult(license.contractId, choice, commandId)
+                .thenApply(result -> ResponseEntity.ok("Renewal request created"));
+        });
+    });
+}
+```
+
+The full payment flow works as follows:
+
+<Steps>
+  <Step title="User requests renewal">
+    The user clicks "Renew License" in the UI. The frontend calls `renewLicense()`, which posts to the backend.
+  </Step>
+  <Step title="Backend creates an allocation request">
+    The backend exercises the `License_Renew` choice, creating a `LicenseRenewalRequest` contract that implements the Splice `AllocationRequest` interface.
+  </Step>
+  <Step title="Splice wallet processes payment">
+    The Splice wallet detects the `AllocationRequest`, creates an `AppPaymentRequest`, and transfers CC from the user to the provider once approved.
+  </Step>
+  <Step title="Provider completes the renewal">
+    Once payment settles, the provider exercises `LicenseRenewalRequest_CompleteRenewal` to create the renewed license contract.
+  </Step>
+</Steps>
+
+Your Daml model defines the payment request contracts that the wallet system understands. The wallet handles CC transfers, balance lookups, and payment confirmations.
+
+## CC vs. Traffic Credits: A Summary
+
+| | Canton Coin (CC) | Traffic Credits |
+|---|---|---|
+| **What it is** | The currency | What validators spend per transaction |
+| **Where it lives** | In a wallet | In the validator's traffic budget |
+| **Can be transferred** | Yes, between parties | No, non-transferable |
+| **Conversion** | CC → traffic (one-way) | Cannot convert back to CC |
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Backend Development" icon="server" href="/appdev/building/backend-dev">
+    Handle transaction errors, including insufficient-traffic failures.
+  </Card>
+  <Card title="Observability" icon="chart-line" href="/appdev/building/observability">
+    Monitor your traffic budget and wallet balance with metrics and alerts.
+  </Card>
+  <Card title="Canton Coin Overview" icon="coins" href="/overview/canton-coin">
+    Deeper background on CC tokenomics, validator rewards, and governance.
+  </Card>
+  <Card title="cn-quickstart" icon="github" href="https://github.com/digital-asset/cn-quickstart">
+    Working example of wallet integration in a Canton application.
+  </Card>
+</CardGroup>

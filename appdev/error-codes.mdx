@@ -1,0 +1,386 @@
+---
+title: "Canton & Daml Error Code Reference"
+sidebarTitle: "Error Codes"
+description: "Every major Daml compilation error and Canton runtime error code explained: what triggers it, what it means, and how to fix it."
+---
+
+When your Daml build fails or a transaction is rejected, the error code is your first signal about where to look. This reference organizes codes by the layer that produces them—compilation, runtime, and Ledger API—so you can find the relevant entry quickly. For broader troubleshooting context and debugging workflows, see the [Troubleshooting guide](/appdev/troubleshooting).
+
+---
+
+## Daml Compilation Errors
+
+These errors appear when you run `dpm build` or compile Daml sources directly. They are caught before any code runs on a validator.
+
+### Type mismatch
+
+```
+Couldn't match expected type 'X' with actual type 'Y'
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | A function argument or binding has the wrong type. Common cases: passing a `ContractId T` where `T` is expected, or passing `Text` where `Party` is expected. |
+| **Fix** | Use `fetch` to convert a `ContractId` to its payload. Use `getParty` in Daml Script to convert a `Text` to a `Party`. Check the type signatures of the function you are calling. |
+
+```haskell
+-- Wrong: passing ContractId where payload type is expected
+let asset = assetCid
+
+-- Correct: fetch the payload
+asset <- fetch assetCid
+```
+
+---
+
+### Missing field in record
+
+```
+Fields not initialised: 'fieldName'
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | You created a record or template instance without supplying all required fields. |
+| **Fix** | Add the missing field to your record construction. If you recently added a field to a template, update all call sites. |
+
+---
+
+### SCU compatibility violation
+
+```
+Upgrade check failed: field 'X' has changed type from 'A' to 'B'
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | A Smart Contract Upgrade (SCU) compatibility check failed. SCU requires new package versions to be wire-compatible with previous versions. You cannot remove fields, change field types, or reorder fields. |
+| **Fix** | Add new optional fields (with defaults) instead of modifying existing ones. If you need a fundamentally different structure, create a new template and migrate contracts explicitly. |
+
+```haskell
+-- Allowed: adding an optional field
+template Invoice
+  with
+    amount   : Int
+    payer    : Party
+    payee    : Party
+    currency : Optional Text  -- new, optional, has default
+  where
+    signatory payer, payee
+
+-- Not allowed: changing the type of 'amount'
+-- Not allowed: removing 'payee'
+```
+
+---
+
+### Deprecated exceptions warning
+
+```
+warning: Daml exceptions are deprecated
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | Your code uses `exception` declarations or `try/catch` blocks. |
+| **Fix** | Replace exception-based error handling with `Either`, `Optional`, or explicit error contract patterns. Daml exceptions will be removed in a future release. |
+
+---
+
+### Argument is not of serializable type
+
+```
+[Type checker] Argument expands to non-serializable type Party -> Party.
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | You used a function as a parameter to a template. Template fields must be serializable values; functions are not. |
+| **Fix** | Replace the function-valued field with the concrete value it would produce, or restructure your design to avoid storing functions in templates. |
+
+---
+
+### Recursion limit overflow
+
+```
+Recursion limit overflow in module '<pkgid>:<modulename>'
+```
+
+Or on DAR upload:
+
+```json
+{"code":"DAR_PARSE_ERROR", "cause": "Failed to parse the dar file content."}
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | A Daml Script exceeds roughly 250 `do`-block binds, or a datatype has more than ~160 fields with a `deriving` clause. The serialized representation exceeds a depth of 1000 layers. |
+| **Fix** | For long scripts: extract repeated logic into helper functions. For large datatypes: split them into nested helper types. See [Troubleshooting](/appdev/troubleshooting#recursion-limit-overflow) for full examples. |
+
+---
+
+## Canton Runtime Errors
+
+These errors occur when transactions are submitted to a running Canton validator. They are returned by the Ledger API after command evaluation.
+
+### INVALID_ARGUMENT
+
+```
+INVALID_ARGUMENT: <detail>
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The submitted command is malformed or violates a precondition. Sub-causes: missing required fields in a create or exercise command, invalid party identifier format, referencing a template that does not exist in the uploaded packages. |
+| **Fix** | Check the command payload against the Ledger API specification. Verify the template name, party identifiers, and all required fields are present and correctly typed. |
+
+---
+
+### NOT_FOUND — Contract not found
+
+```
+NOT_FOUND: CONTRACT_NOT_FOUND - Contract could not be found with id <contract-id>
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The contract has already been archived by a previous exercise, or it was never visible to the submitting party. |
+| **Fix** | Query the Active Contract Set (ACS) to confirm the contract is still active before exercising. Implement a fetch-then-exercise pattern, or handle this error by re-fetching the current contract ID and retrying. |
+
+---
+
+### NOT_FOUND — Package not found
+
+```
+NOT_FOUND: PACKAGE_NOT_FOUND - Could not find package <package-id>
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | Your transaction references a package that has not been uploaded to the validator. |
+| **Fix** | Upload your DAR before submitting transactions. For the cn-quickstart, run `make build` before `make start`. |
+
+```bash
+# Upload via the Admin API
+curl -X POST http://localhost:5002/v2/packages \
+  -F "dar=@.build/your-package.dar"
+
+# Verify the package is visible
+curl http://localhost:5002/v2/packages | jq '.package_ids | length'
+```
+
+---
+
+### ALREADY_EXISTS — Contract key already exists
+
+```
+ALREADY_EXISTS: CONTRACT_KEY_ALREADY_EXISTS - Contract key already exists
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | You attempted to create a contract whose key matches an already-active contract. Daml enforces key uniqueness per template within a party's visibility. |
+| **Fix** | Check for existing contracts with the same key before creating. Use `lookupByKey` in Daml or query the ACS via the Ledger API. If you want to replace the existing contract, archive it first. |
+
+---
+
+### ABORTED — Contract contention
+
+```
+ABORTED: Interpretation error: ... contract not active
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | A concurrent transaction consumed the contract between your read and your exercise. This is normal in concurrent environments. |
+| **Fix** | Retry with exponential backoff. For high-contention workflows, redesign the Daml model to split frequently-contested contracts into independent shards. |
+
+```typescript
+async function submitWithRetry(command: Command, maxRetries = 5) {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await ledgerClient.submit(command);
+    } catch (error) {
+      if (error.code === "ABORTED" && attempt < maxRetries - 1) {
+        await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 100));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+```
+
+---
+
+### UNAUTHENTICATED
+
+```
+UNAUTHENTICATED: Could not verify JWT token: token is expired
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | Your JWT token is expired, has the wrong audience, or lacks the required scope. |
+| **Fix** | Ensure the token includes the `daml_ledger_api` scope, the audience matches `LEDGER_API_AUTH_AUDIENCE`, and the token has not expired. Increase the access token lifetime in your OIDC provider if tokens expire too quickly (15–30 minutes recommended). |
+
+```bash
+# Decode your token to inspect claims
+echo "$TOKEN" | cut -d'.' -f2 | base64 -d 2>/dev/null | jq .
+```
+
+---
+
+### UNAVAILABLE
+
+```
+UNAVAILABLE: io exception - Connection refused
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The target component is not running, not yet initialized, or you are connecting to the wrong port. |
+| **Fix** | Verify the component is running and healthy. If using the sandbox, wait for the health endpoint to confirm it is serving before connecting. Double-check port numbers: Ledger API is 5001, JSON API is 7575, Admin API is 5002. |
+
+```bash
+# Wait for sandbox to be ready
+until curl -s http://localhost:5003/health | grep -q "SERVING"; do
+  sleep 1
+done
+```
+
+---
+
+### PERMISSION_DENIED
+
+```
+PERMISSION_DENIED: <detail>
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The authenticated party does not have permission to perform the requested operation. This is distinct from `UNAUTHENTICATED`—your token is valid, but the party it represents is not authorized for this action. |
+| **Fix** | Verify the party in the token is the correct actor for the requested operation. Check that the party is listed as a `signatory`, `controller`, or `observer` as required by the template choice. |
+
+---
+
+### MEDIATOR_SAYS_TX_TIMED_OUT
+
+```
+MEDIATOR_SAYS_TX_TIMED_OUT: unresponsiveParties=[<party-id>]
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The synchronizer mediator did not receive enough confirmations from all required parties within the timeout period. The `unresponsiveParties` field identifies the party or parties that did not respond. |
+| **Fix** | Verify the identified party's validator is online and healthy. Check that the party has sufficient Canton Coin for traffic. Top up CC if needed. |
+
+```bash
+curl -X POST "http://localhost/api/validator/v0/admin/traffic/purchase" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+---
+
+### DB_STORAGE_DEGRADATION
+
+```
+DB_STORAGE_DEGRADATION: queued tasks = 2000
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The participant database is overwhelmed. The task queue has reached its limit, usually because of insufficient IOPS, large ACS, or a burst of concurrent writes. |
+| **Fix** | Enable participant pruning to reduce database size. Upgrade storage to higher IOPS (gp3 on AWS). Use PQS for read-heavy workloads. Implement rate limiting on your command submissions. |
+
+---
+
+### ACCESS_TOKEN_EXPIRED
+
+```
+ACCESS_TOKEN_EXPIRED
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The token lifetime set in your OIDC provider is too short. This often surfaces during high-activity periods or when there is network latency between your application and the validator. |
+| **Fix** | Increase the access token lifetime in your OIDC provider to 15–30 minutes. In Auth0, go to Applications → Your App → Settings → Advanced Settings → Access Token Lifetime. In Keycloak, go to Realm Settings → Tokens → Access Token Lifespan. |
+
+---
+
+### ContentionOnSharedResources
+
+```
+ContentionOnSharedResources
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | Multiple transactions are competing for the same locked contracts or resources simultaneously. |
+| **Fix** | Implement retry logic with exponential backoff. This error is expected in concurrent environments and is not a sign of a bug—the retry strategy is the correct response. For persistent high contention, redesign the workflow to reduce single-contract bottlenecks. |
+
+---
+
+## Daml Authorization Errors
+
+These errors occur at the Daml interpretation level and are returned inside `INVALID_ARGUMENT` responses.
+
+### Not authorized to commit an update
+
+```
+<Party> is not authorized to commit an update
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | A party is attempting to create a contract that would force another party into an obligation without their consent. This violates Daml's authorization model. |
+| **Fix** | Use the "propose and accept" pattern: the proposing party creates an offer contract, and the accepting party exercises a choice to agree. Each party must freely enter the agreement through their own action. |
+
+---
+
+### Requires authorizers
+
+```
+Interpretation error: ... requires authorizers Party('Alice'), but only Party('Bob') were given
+```
+
+| Field | Detail |
+|-------|--------|
+| **Cause** | The submitting party is not listed as a `signatory` or `controller` for the relevant choice. |
+| **Fix** | Check the template definition. The party submitting the command must be authorized for the choice. If delegation is required, implement an explicit delegation pattern. |
+
+---
+
+## Quick Reference Table
+
+| Error code | Layer | Common cause | First action |
+|------------|-------|-------------|--------------|
+| `Type mismatch` | Compile | Passing `ContractId` where payload expected | Use `fetch` |
+| `Fields not initialised` | Compile | Missing template fields | Add missing field |
+| `Upgrade check failed` | Compile | SCU violation (removed/changed field) | Add optional field instead |
+| `Recursion limit overflow` | Compile | Script or type too large | Extract helpers |
+| `INVALID_ARGUMENT` | Runtime | Malformed command | Check payload and template name |
+| `NOT_FOUND` | Runtime | Contract archived or package missing | Query ACS; upload DAR |
+| `ALREADY_EXISTS` | Runtime | Contract key collision | Check with `lookupByKey` first |
+| `ABORTED` | Runtime | Concurrent contract contention | Retry with backoff |
+| `UNAUTHENTICATED` | Runtime | Token expired or wrong scope | Check `exp`, scope, and audience |
+| `PERMISSION_DENIED` | Runtime | Party not authorized for action | Check signatory/controller |
+| `UNAVAILABLE` | Runtime | Component not running or wrong port | Check health endpoint and port |
+| `MEDIATOR_SAYS_TX_TIMED_OUT` | Runtime | Party offline or insufficient CC | Check validator health and CC balance |
+| `DB_STORAGE_DEGRADATION` | Runtime | Database overloaded | Enable pruning; increase IOPS |
+| `ACCESS_TOKEN_EXPIRED` | Runtime | Token lifetime too short | Increase token lifetime to 15–30 min |
+| `ContentionOnSharedResources` | Runtime | Concurrent competing transactions | Retry with exponential backoff |
+
+---
+
+<CardGroup cols={2}>
+
+<Card title="Troubleshooting Guide" icon="bug" href="/appdev/troubleshooting">
+  Step-by-step resolution for compilation, API, and transaction issues.
+</Card>
+
+<Card title="FAQ" icon="circle-question" href="/appdev/faq">
+  Short answers to the questions that come up most often.
+</Card>
+
+</CardGroup>

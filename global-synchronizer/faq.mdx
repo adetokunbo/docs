@@ -1,0 +1,148 @@
+---
+title: "Global Synchronizer Operator FAQ"
+sidebarTitle: "FAQ"
+description: "Answers to frequently asked questions from Canton Network validators and Super Validators covering onboarding, traffic, APIs, and application development."
+---
+
+Common questions from Canton Network validator operators and Super Validators, organized by topic. If your question is not answered here, check the [troubleshooting guide](/global-synchronizer/troubleshooting) or the [error code reference](/global-synchronizer/error-codes).
+
+## Super Validators
+
+<Accordion title="Where do I find all whitelisted node operators?">
+  All whitelisted Super Validators (SVs) are listed in the [public Global Synchronizer configurations repository](https://github.com/global-synchronizer-foundation/configs). This repository is the authoritative source for the current SV set and is updated whenever the SV composition changes through governance.
+</Accordion>
+
+<Accordion title="Where do I generate a Validator Onboarding Token?">
+  Super Validators generate validator onboarding tokens in the SV UI. Log in to your SV dashboard, navigate to the validator management section, and create a new onboarding secret. Share the resulting token with the validator operator you are sponsoring.
+</Accordion>
+
+## Validators
+
+<Accordion title="How long is my Validator Onboarding Token valid?">
+  Onboarding tokens are single-use and time-limited:
+
+  - Tokens created by a Super Validator are valid for **48 hours**.
+  - Tokens created through the DevNet self-onboarding endpoint are valid for **1 hour**.
+
+  If your token expires before you complete onboarding, contact your SV sponsor to generate a new one.
+</Accordion>
+
+<Accordion title="How do I check my validator liveness rewards?">
+  Check your validator's liveness rewards by viewing the transaction history in the wallet UI. Look for transactions that mint validator rewards — these appear with a reward type label in the transaction list.
+
+  You can also query the ledger API directly to filter for validator reward issuance transactions by their template ID.
+</Accordion>
+
+<Accordion title="How do I determine the traffic used for a specific transaction?">
+  There are two ways to measure traffic consumption for a transaction.
+
+  **Option 1 — Estimate at prepare time:**
+  Call the `/v2/interactive-submission/prepare` Ledger API endpoint and inspect the `costEstimation` field in the response. This field contains estimated traffic costs for both the submission and the confirmation. Note that it is an estimate, because the topology state can change between prepare and submit.
+
+  **Option 2 — Read actual cost from logs:**
+  Enable `DEBUG` logging on your participant. Then:
+
+  1. Submit the transaction and record its trace ID from the participant logs.
+  2. Search for `DEBUG` log lines containing both `EventCost` and the trace ID.
+
+  You will typically find two matching log lines — one for the confirmation request submission cost and one for the confirmation response cost. The `event cost` field in each shows the exact byte count charged.
+
+  For example:
+  ```text
+  DEBUG - TrafficStateController:participant=myParticipant (trace-id---) -
+    Computed cost: EventCostDetails(event cost = 6093)
+  ```
+
+  The read cost in the breakdown accounts for delivery to all recipients: `readCost = writeCost × recipientCount × costMultiplier / 10000`.
+</Accordion>
+
+<Accordion title="Is there an API to get the validator party ID?">
+  Yes. Use the `/v0/validator-user` endpoint on the validator's internal API. This returns the validator operator party ID and associated user information. See the [validator internal OpenAPI spec](https://github.com/canton-network/splice/blob/main/apps/validator/src/main/openapi/validator-internal.yaml) for the full schema.
+</Accordion>
+
+## Application Development
+
+### JSON API
+
+<Accordion title="How can I fetch more than 200 entries from the ACS through the JSON API?">
+  The JSON Ledger API has a server-side limit of 200 entries per list request by default. You can raise this limit by updating your participant configuration.
+
+  Add or modify the `http-ledger-api` section in your participant config:
+
+  ```hocon
+  canton {
+    participants {
+      participant {
+        http-ledger-api {
+          address = 0.0.0.0
+          port = 10010
+          websocket-config {
+            http-list-max-elements-limit = 1000
+            http-list-wait-time = 2s
+          }
+        }
+      }
+    }
+  }
+  ```
+
+  If you use the Docker-based deployment, set this via the `ADDITIONAL_CONFIG_JSON_LIMIT` environment variable:
+
+  ```bash
+  ADDITIONAL_CONFIG_JSON_LIMIT="canton.participants.participant.http-ledger-api.websocket-config { http-list-max-elements-limit = 1000, http-list-wait-time = 2s }"
+  ```
+
+  Even with a raised server limit, you can pass a `?limit=xyz` query parameter per request — but the response will never exceed the server limit. For unbounded queries, consider using the [WebSocket APIs](/sdks/api/json-api) or [PQS](/sdks/tools/pqs) instead.
+</Accordion>
+
+<Accordion title="How can I create a transaction with more than one root node?">
+  Single-root transactions are a current constraint for externally signed transactions. If you receive the error `Only single root transactions can currently be externally signed`, your transaction has multiple root nodes — for example, one for a marker creation and one for the main command.
+
+  The recommended solution is to wrap both calls in a small helper contract that executes them as a single root. See [this example in the Splice repository](https://github.com/canton-network/splice/pull/1907/files) for a working implementation of this pattern.
+</Accordion>
+
+<Accordion title="How can my application match registered public keys to their corresponding parties?">
+  There are several approaches depending on your performance and architecture requirements:
+
+  - **Read and cache the mapping:** Call `listPartyToKeyMappingRequest` on the Canton Admin API without a filter, then store the result locally (for example, in a database) for fast lookups. Refresh periodically.
+  - **Make the mapping deterministic:** Party IDs have the format `name::key_fingerprint`, where the fingerprint is derived from the public key. If you always choose a deterministic party name, you can compute the fingerprint directly without querying the API.
+  - **Filter by signed key:** Use the `filter_signed_key` field in the `base_query` of any `List***Request` topology API call (such as `ListPartyToKeyMapping`) to filter by key fingerprint directly.
+</Accordion>
+
+<Accordion title="How do I find the API specifications for the latest network release?">
+  The Canton Network capabilities are continuously evolving, so always use the specification that matches your deployed version.
+
+  **For JSON API (OpenAPI / AsyncAPI):**
+  1. Find the SDK version for your network in the [Version Compatibility Dashboard](/introduction).
+  2. Note the major and minor version (e.g., `3.3` from `3.3.0-snapshot.20250827.16063.0`).
+  3. Go to the [Canton GitHub repository](https://github.com/digital-asset/canton) and switch to the matching release branch (e.g., `release-line-3.3`).
+  4. Navigate to `/community/ledger/ledger-json-api/src/test/resources/json-api-docs/` for `openapi.yaml` and `asyncapi.yaml`.
+
+  Alternatively, retrieve the specs directly from a running participant node:
+  - OpenAPI: `http://<host>:<port>/docs/openapi`
+  - AsyncAPI: `http://<host>:<port>/docs/asyncapi`
+
+  **For gRPC Protobuf definitions:** Follow the same steps but navigate to `/community/ledger-api/src/main/protobuf/com/daml/ledger/api/v2/`.
+</Accordion>
+
+<Accordion title="Are there working examples of the WebSocket JSON API?">
+  Yes. The Canton repository includes WebSocket examples in [`community/app/src/pack/examples/09-json-api`](https://github.com/digital-asset/canton/tree/main/community/app/src/pack/examples/09-json-api). The `wsacs.sh` file demonstrates a WebSocket ACS subscription request, and the `README.md` in that directory explains the full scenario.
+</Accordion>
+
+<Accordion title="The v2/updates/trees JSON API is deprecated — what replaces it?">
+  Use `v2/updates/flat` as the replacement. It has the same behavior as `UpdateService.GetUpdates` and is the current recommended endpoint for streaming ledger updates. A dedicated `v2/updates` endpoint is being added in Canton 3.3 as a longer-term replacement.
+</Accordion>
+
+### Token Standard
+
+<Accordion title="What is the best practice for depending on the Token Standard DAR in my Daml project?">
+  Follow these guidelines to keep your project stable as the Token Standard evolves:
+
+  1. **Copy the token standard DARs** from the [Splice repository's `daml/dars` directory](https://github.com/canton-network/splice/tree/main/daml/dars) and check them into your own repository. Do not depend on a remote URL.
+  2. **Only depend on `splice-token-api-*` packages** in your main Daml files. These packages are guaranteed to be stable across minor versions.
+  3. **Put Daml script tests in a separate `*-test` project** rather than in your main project. This follows the same pattern used in the Splice repository itself and keeps test dependencies from polluting your production build.
+</Accordion>
+
+<Accordion title="Is there an open-source wallet implementation for Canton Coins?">
+  The [Wallet SDK](/integrations/wallet/guidance) is available and under active development. It provides the programmatic building blocks for Canton Coin interactions. A fully open-source UI is not yet available, but the SDK gives you what you need to build your own wallet interface or integrate Canton Coin into an existing application.
+</Accordion>

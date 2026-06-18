@@ -1,0 +1,190 @@
+---
+title: "Proof of Transfer for Canton Coin Transactions"
+sidebarTitle: "Proof of Transfer"
+description: "Enable users to independently verify privacy-preserving Canton Network asset transfers by exposing the Transfer Object and UpdateID from your wallet."
+---
+
+Privacy-enabled assets on Canton Network require a specialised mechanism for users to verify transaction outcomes. Because transactions are not publicly visible on a shared ledger, users need a way to independently confirm that a transfer succeeded — without relying solely on your wallet's internal reporting. The **Transfer Object** and **UpdateID** serve this purpose.
+
+Your wallet must make both pieces of data accessible so users can provide them to proofing services or network explorers.
+
+## What is the Transfer Object?
+
+The Transfer Object is the structured data record that defines a token transfer. It contains the sender, receiver, amount, instrument, timing constraints, and an optional reason (memo) field. Together with the UpdateID, it gives any authorised observer enough information to verify the transfer on Canton Network.
+
+```json
+{
+  "sender": "alice::122...",
+  "receiver": "bob::122...",
+  "amount": "100.0000000000",
+  "instrumentId": { "admin": "DSO::1220...", "id": "Amulet" },
+  "requestedAt": "2026-03-01T13:58:32.626Z",
+  "executeBefore": "2026-03-04T13:58:27.335Z",
+  "inputHoldingCids": ["005152f0eae9..."],
+  "meta": {
+    "values": {
+      "splice.lfdecentralizedtrust.org/reason": "deposit-abc123"
+    }
+  }
+}
+```
+
+The underlying schema is defined in [`Splice/Api/Token/TransferInstructionV1.daml`](https://github.com/hyperledger-labs/splice/blob/0.5.14/token-standard/splice-api-token-transfer-instruction-v1/daml/Splice/Api/Token/TransferInstructionV1.daml#L13).
+
+## The UpdateID
+
+The **UpdateID** is the globally unique identifier for a ledger transaction. Using a combination of the UpdateID and the Transfer Object, a proofing service can:
+
+1. Look up the transaction on the Canton Network explorer.
+2. Verify the transfer amount and parties.
+3. Confirm the transaction is committed and final.
+
+<Warning>
+For two-step transfers, always display the **most recent** UpdateID — the one from the accept transaction, not the initial offer. The offer UpdateID represents a pending state, not a confirmed transfer.
+</Warning>
+
+## Persisting transfer data
+
+**Ledger data is subject to pruning.** Once a transaction is pruned from your participant node, the JSON API queries described below will return errors. You must persist the Transfer Object and UpdateID in your own backend database **at the time the transaction occurs**.
+
+<Note>
+Consider using PQS (Participant Query Service) as your persistence layer. PQS streams all transactions to a PostgreSQL database that you control, giving you durable SQL access to historical transfer data.
+</Note>
+
+## Locating the Transfer Object
+
+The Transfer Object is in a different location depending on the transaction lifecycle stage. Query the JSON Ledger API with the UpdateID to find the relevant event:
+
+```
+GET /v2/updates/update-by-id
+```
+
+### Scenario A — Transfer offer created
+
+Look for a **CreatedEvent** with template `Utility.Registry.App.V0.Model.Transfer:TransferOffer`. Extract the Transfer Object from `createArgument.transfer`.
+
+```json
+{
+  "createdEvent": {
+    "templateId": "...:Utility.Registry.App.V0.Model.Transfer:TransferOffer",
+    "createArgument": {
+      "transfer": {
+        "sender": "alice::122...",
+        "receiver": "bob::122...",
+        "amount": "100.0000000000",
+        "instrumentId": { "admin": "...", "id": "Amulet" },
+        "requestedAt": "2026-03-01T13:58:32.626Z",
+        "executeBefore": "2026-03-04T13:58:27.335Z",
+        "inputHoldingCids": ["005152f0eae9..."],
+        "meta": { "values": { "splice.lfdecentralizedtrust.org/reason": "" } }
+      }
+    }
+  }
+}
+```
+
+### Scenario B — Transfer completed (accepted or pre-approved)
+
+Look for an **ExercisedEvent** on template `Utility.Registry.V0.Rule.Transfer:TransferRule` with choice `TransferRule_DirectTransfer`, `TransferRule_TwoStepTransfer`, or `TransferRule_Transfer`. Extract the Transfer Object from `choiceArgument.transfer`.
+
+```json
+{
+  "ExercisedEvent": {
+    "templateId": "...:Utility.Registry.V0.Rule.Transfer:TransferRule",
+    "choice": "TransferRule_DirectTransfer",
+    "choiceArgument": {
+      "transfer": {
+        "sender": "alice::122...",
+        "receiver": "bob::122...",
+        "amount": "100.0000000000",
+        "instrumentId": { "admin": "...", "id": "Amulet" },
+        "requestedAt": "2026-02-24T16:27:33.139Z",
+        "executeBefore": "2026-02-27T16:27:31.633Z",
+        "inputHoldingCids": ["0000c37c6..."],
+        "meta": { "values": { "splice.lfdecentralizedtrust.org/reason": "" } }
+      }
+    }
+  }
+}
+```
+
+### Scenario C — Transfer offer rejected or withdrawn
+
+The Transfer Object must be fetched in two steps:
+
+<Steps>
+  <Step title="Find the exercised event">
+    Look for an ExercisedEvent on interface `Splice.Api.Token.TransferInstructionV1:TransferInstruction` with choice `TransferInstruction_Reject` or `TransferInstruction_Withdraw`. Extract the contract ID from this event.
+  </Step>
+  <Step title="Fetch the original offer">
+    Query the original transfer offer using the extracted contract ID:
+    ```
+    GET /v2/events/events-by-contract-id
+    ```
+  </Step>
+  <Step title="Extract the Transfer Object">
+    Extract the Transfer Object from `createArgument.transfer` of the original `TransferOffer` contract returned by the secondary query.
+  </Step>
+</Steps>
+
+## UX requirements for wallets
+
+Your wallet UI must allow users to access and copy both the UpdateID and the Transfer Object from their transaction history.
+
+### Required display elements
+
+| Element | Notes |
+|---|---|
+| **UpdateID** | Display in full or truncated preview. Always copy the full value. |
+| **Transfer Object** | Display as JSON. Users must be able to review and copy the full object. |
+
+### Interaction patterns
+
+You can use either of these patterns to surface the Transfer Object:
+
+**Option 1 — Modal or side panel:** A clickable control opens a modal or panel showing the full JSON Transfer Object with a copy button. An external browser window is also acceptable, but its domain must match your application's domain.
+
+**Option 2 — Accordion:** A collapsed accordion contains the Transfer Object. The accordion is closed by default. A copy button is accessible without expanding the accordion.
+
+**Copying behaviour:** The copy action must always copy the **full** UpdateID and the **full** JSON Transfer Object — never a truncated preview string.
+
+```typescript
+// Example: copy to clipboard
+async function copyTransferData(updateId: string, transferObject: object) {
+  const text = JSON.stringify({ updateId, transfer: transferObject }, null, 2)
+  await navigator.clipboard.writeText(text)
+}
+```
+
+## Two-step transfer considerations
+
+For two-step transfers, your wallet sees two separate UpdateIDs:
+
+1. The **offer** UpdateID — the transfer instruction was created; funds are locked.
+2. The **acceptance** UpdateID — the transfer completed; the receiver holds the funds.
+
+Always surface the **acceptance** UpdateID as the authoritative proof of transfer. If you display the offer UpdateID, clearly label it as "pending" to avoid user confusion.
+
+```typescript
+// After a 2-step transfer completes, refresh the UpdateID
+const acceptedTransfer = await sdk.token.transactionsById({
+  updateId: acceptanceUpdateId,
+  partyId: myParty,
+})
+
+// The acceptanceUpdateId is the proof of transfer — store and display this
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Exchange Integration" icon="building-columns" href="/integrations/wallet/exchange-integration">
+  Build deposit and withdrawal automation for exchange integrations.
+</Card>
+
+<Card title="Wallet Guidance" icon="wallet" href="/integrations/wallet/guidance">
+  Complete guide to wallet provider integration on Canton Network.
+</Card>
+
+</CardGroup>

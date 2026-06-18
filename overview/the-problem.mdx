@@ -1,0 +1,120 @@
+---
+title: "The Problem Canton Solves"
+sidebarTitle: "The Problem"
+description: "Traditional blockchains expose all transaction data to all participants. This makes them unsuitable for regulated finance and confidential workflows."
+---
+
+Blockchain technology promises shared truth between parties that don't fully trust each other. But traditional blockchains achieve that trust through total public visibility — every node stores every transaction, and every observer can read it forever. For many real-world applications, that is a dealbreaker.
+
+## What happens on a public blockchain
+
+Consider what occurs on Ethereum when Alice trades with Bob:
+
+1. Alice submits a transaction.
+2. The transaction enters the mempool — visible to all before it even executes.
+3. Miners include it in a block.
+4. Every node in the network stores the transaction permanently.
+5. Anyone can query the parties, prices, and amounts indefinitely.
+
+This means a competitor, Charlie, can watch Alice's activity in real time. He sees the price, the asset, and the counterparty. He can analyze her trading patterns over weeks and months. On regulated markets, that kind of information leakage is not just inconvenient — it can be illegal.
+
+```mermaid
+sequenceDiagram
+    participant Alice
+    participant Bob
+    participant Charlie
+    participant Network
+
+    Alice->>Network: Trade 100 units with Bob at $50
+    Network->>Alice: Confirmed
+    Network->>Bob: Confirmed
+    Network->>Charlie: Confirmed (sees: Alice, Bob, 100 units, $50)
+
+    Note over Charlie: Charlie sees everything —<br/>parties, amounts, and prices
+```
+
+## Why privacy matters in practice
+
+The public transparency problem is not theoretical. It blocks real-world adoption across several dimensions.
+
+### Front-running risk
+
+When transactions are visible in the mempool before they execute, observers can exploit that information by submitting their own trades ahead of yours. In traditional finance this is illegal. On public blockchains it is structural.
+
+### Competitive intelligence
+
+Every on-chain transaction reveals information:
+
+- **Trading strategies** — pattern analysis exposes your approach over time
+- **Business relationships** — who you transact with reveals your partners
+- **Position sizes** — competitors learn your exposure
+- **Pricing information** — counterparties see what you paid others
+
+### Regulatory barriers
+
+Many industries carry legal requirements around data handling:
+
+- **Financial regulations** require that client data is protected and not shared with unauthorized parties
+- **Data sovereignty** rules may prohibit information leaving certain jurisdictions
+- **Confidentiality obligations** in contracts impose privacy requirements between specific parties
+
+### Business reality
+
+No enterprise will place sensitive business logic and live transaction data on a system where competitors can read it. Period. This is why so many blockchain proofs-of-concept in regulated industries never reach production.
+
+## Why existing workarounds fall short
+
+The industry has tried several approaches to retrofit privacy onto public blockchains. Each one trades away something important.
+
+<Accordion title="Private channels (e.g., Hyperledger Fabric)">
+  Private channels create separate ledgers for subsets of participants. The result is fragmented state — no single shared truth — and cross-channel transactions are difficult to coordinate. Membership management becomes an operational burden.
+</Accordion>
+
+<Accordion title="Zero-knowledge proofs">
+  ZK-rollups and ZK-based systems can prove transaction validity without revealing content, but proof generation is computationally expensive, ZK circuits are hard to audit, and not all business logic fits within ZK constraints. Some systems also require trusted setup ceremonies.
+</Accordion>
+
+<Accordion title="Layer 2 solutions">
+  Moving transactions off-chain and settling periodically can reduce on-chain exposure, but the L2 operator typically sees all transactions, users must trust that operator, finality requires waiting for L1 confirmation, and asset bridges introduce additional attack surface.
+</Accordion>
+
+<Accordion title="Encryption at rest">
+  Encrypting data stored on-chain still leaks metadata — transaction patterns and frequencies remain visible. Key management becomes a hard problem, and computing over encrypted data is severely limited.
+</Accordion>
+
+## The fundamental tension
+
+All of these approaches treat privacy as something to add on top of a public system. They fight against the architecture rather than working with it.
+
+| Requirement | Traditional approach | Result |
+|-------------|---------------------|--------|
+| **Integrity** | All nodes verify all transactions | Requires visibility |
+| **Verification** | Validators must see transaction content | Exposes private data |
+| **Privacy** | Hide transaction content | Undermines verification |
+
+Traditional blockchains force you to choose: integrity or privacy.
+
+## Canton's insight
+
+Canton resolves this tension by changing what "consensus" means:
+
+- Validators do not need to see transactions they are not part of
+- Consensus can be achieved by the parties directly involved in a transaction
+- A coordinator can order transactions without seeing their content
+
+<Note>
+  Canton calls this approach **sub-transaction privacy**. Each party sees only the parts of a transaction they are entitled to based on their role — signatory, observer, or controller. The system maintains integrity without requiring global visibility.
+</Note>
+
+This is not a workaround. It is a different architectural foundation built into the protocol from the start.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Canton's solution" icon="lightbulb" href="/overview/cantons-solution">
+    Learn how Canton resolves the privacy-integrity trade-off through three architectural pillars.
+  </Card>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    Deep dive into sub-transaction privacy mechanics and how views work.
+  </Card>
+</CardGroup>

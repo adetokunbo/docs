@@ -1,0 +1,326 @@
+---
+title: "Using the JSON Ledger API for Contracts"
+sidebarTitle: "JSON API"
+description: "Interact with Canton contracts over HTTP using the JSON Ledger API with curl, TypeScript, and OpenAPI clients."
+---
+
+The JSON Ledger API lets you interact with the Canton ledger over HTTP without a gRPC client. You can create contracts, query active state, and submit commands using standard JSON requests — which makes it useful for scripts, lightweight frontends, and prototyping. This page walks through the full workflow: starting Canton with JSON API enabled, creating a party, creating a contract, and querying it back. You'll see both `curl` and TypeScript examples.
+
+## Prerequisites
+
+Before starting, make sure you have:
+
+- `dpm` installed and configured
+- A Bash-compatible terminal
+- `curl` ([download](https://curl.se/download.html))
+- `jq` recommended for readable output ([download](https://jqlang.org/download/))
+- For TypeScript: Node.js 18.20.x or later and `npm`
+
+## Set Up a Daml Model
+
+The JSON API works against any compiled Daml model. Create a new project and scaffold an `Asset` template:
+
+```bash
+dpm new json-tests
+```
+
+A folder named `json-tests` is created. Inspect `daml/Main.daml` — it contains:
+
+```haskell
+template Asset
+  with
+    issuer : Party
+    owner  : Party
+    name   : Text
+  where
+    ensure name /= ""
+    signatory issuer
+    observer owner
+    choice Give : AssetId
+      with
+        newOwner : Party
+      controller owner
+      do create this with
+        owner = newOwner
+```
+
+Compile it:
+
+```bash
+cd json-tests
+dpm build
+```
+
+This produces `.daml/dist/json-tests-0.0.1.dar`.
+
+## Start Canton with JSON API Enabled
+
+Start the Canton sandbox with the JSON API exposed on port 7575:
+
+```bash
+dpm sandbox --json-api-port 7575 --dar .daml/dist/json-tests-0.0.1.dar
+```
+
+<Note>
+This configuration has no authentication for simplicity. You can send commands as any user. See the [authentication reference](/sdks/api/json-api) for production configuration.
+</Note>
+
+Verify the API is available:
+
+```bash
+curl localhost:7575/docs/openapi
+```
+
+You should receive a YAML document beginning with `openapi: 3.0.3`. This document can be pasted into [Swagger Editor](https://editor-next.swagger.io) to explore all available endpoints interactively.
+
+Check liveness:
+
+```bash
+curl localhost:7575/livez
+```
+
+## Create a Party
+
+```bash
+curl -d '{"partyIdHint":"Alice", "identityProviderId": ""}' \
+  -H "Content-Type: application/json" \
+  -X POST localhost:7575/v2/parties
+```
+
+The response contains the fully qualified party ID:
+
+```json
+{
+  "partyDetails": {
+    "party": "Alice::122084768362d0ce21f1ffec870e55e365a292cdf8f54c5c38ad7775b9bdd462e141",
+    "isLocal": true,
+    "localMetadata": { "resourceVersion": "0", "annotations": {} },
+    "identityProviderId": ""
+  }
+}
+```
+
+Copy the party ID — you'll use it in the next steps. The long hex suffix is the participant node's fingerprint; it will differ in your environment.
+
+## Create a Contract
+
+Create a file called `create.json`, replacing `<partyId>` with your actual party ID:
+
+```json
+{
+  "commands": [
+    {
+      "CreateCommand": {
+        "createArguments": {
+          "issuer": "<partyId>",
+          "owner": "<partyId>",
+          "name": "Example Asset Name"
+        },
+        "templateId": "#json-tests:Main:Asset"
+      }
+    }
+  ],
+  "userId": "ledger-api-user",
+  "commandId": "example-app-create-1234",
+  "actAs": ["<partyId>"],
+  "readAs": ["<partyId>"]
+}
+```
+
+Submit it:
+
+```bash
+curl localhost:7575/v2/commands/submit-and-wait \
+  -H "Content-Type: application/json" \
+  -d @create.json
+```
+
+A successful response:
+
+```json
+{"updateId":"...","completionOffset":20}
+```
+
+Note the `completionOffset` — you'll use it in the next step to query the ledger at a specific point in time.
+
+## Query Active Contracts
+
+Create a file called `acs.json`, replacing `<offset>` with the `completionOffset` from the previous response:
+
+```json
+{
+  "eventFormat": {
+    "filtersByParty": {},
+    "filtersForAnyParty": {
+      "cumulative": [
+        {
+          "identifierFilter": {
+            "WildcardFilter": {
+              "value": {
+                "includeCreatedEventBlob": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "verbose": false
+  },
+  "verbose": false,
+  "activeAtOffset": 20
+}
+```
+
+Query active contracts:
+
+```bash
+curl localhost:7575/v2/state/active-contracts \
+  -H "Content-Type: application/json" \
+  -d @acs.json | jq
+```
+
+The response includes a `createdEvent` section with the full contract details:
+
+```json
+{
+  "createdEvent": {
+    "offset": 20,
+    "nodeId": 0,
+    "contractId": "00572c50513ced94f9cddaf1e6d2d3f050ae35d7fea0affe06f65f4238e84136e...",
+    "templateId": "6fd1d46124d5ab0c958ce35e9bb370bb2835b2672a0d6fa039a3855c11b8801d:Main:Asset",
+    "contractKey": null,
+    "createArgument": {
+      "issuer": "Alice::122084768362d0ce21f1ffec870e55e365a292cdf8f54c5c38ad7775b9bdd462e141",
+      "owner": "Alice::122084768362d0ce21f1ffec870e55e365a292cdf8f54c5c38ad7775b9bdd462e141",
+      "name": "Example Asset Name"
+    }
+  }
+}
+```
+
+<Tip>
+Check the current ledger end offset at any time with `curl localhost:7575/v2/state/ledger-end`. If your `activeAtOffset` value is greater than the ledger end, the query will return nothing.
+</Tip>
+
+## TypeScript Client
+
+The JSON Ledger API provides an OpenAPI specification, which you can use to generate a typed TypeScript client. The Canton distribution includes a complete example at `<canton_installation>/examples/09-json-ledger-api/typescript`.
+
+### Client Setup
+
+```typescript
+import type { paths } from "../generated/api/ledger-api";
+import createClient from "openapi-fetch";
+
+export const client = createClient<paths>({ baseUrl: "http://localhost:7575" });
+```
+
+### Allocating a Party
+
+```typescript
+const resp = await client.POST("/v2/parties", {
+  body: {
+    partyIdHint: "Alice",
+    identityProviderId: "",
+  }
+});
+```
+
+<Note>
+`openapi-fetch` uses TypeScript's Indexed Access Types to provide type safety. The code looks like plain JavaScript but every field is fully type-checked against the generated OpenAPI schema.
+</Note>
+
+### Creating a Contract
+
+```typescript
+import type { components } from "../generated/api/ledger-api";
+import { Iou } from "../generated/model-tests-1.0.0/lib/Iou";
+
+export async function createContract(
+  userParty: string
+): Promise<components["schemas"]["SubmitAndWaitResponse"]> {
+  const iou: Iou.Iou = {
+    issuer: userParty,
+    owner: userParty,
+    currency: "USD",
+    amount: "100",
+    observers: []
+  };
+
+  const command: components["schemas"]["CreateCommand"] = {
+    createArguments: iou,
+    templateId: Iou.Iou.templateId
+  };
+
+  const jsCommands = makeCommands(userParty, [{ CreateCommand: command }]);
+  const resp = await client.POST("/v2/commands/submit-and-wait", {
+    body: jsCommands
+  });
+
+  return valueOrError(resp);
+}
+```
+
+### Querying Contracts
+
+```typescript
+const { data, error } = await client.POST("/v2/state/active-contracts", {
+  body: filter
+});
+
+if (data === undefined) return Promise.reject(error);
+
+const contracts: components["schemas"]["CreatedEvent"][] = data
+  .map((res) => res.contractEntry)
+  .filter((res) => "JsActiveContract" in res)
+  .map((res) => res.JsActiveContract.createdEvent);
+```
+
+## Generating the TypeScript Client
+
+Navigate to the TypeScript example directory and run:
+
+```bash
+# Generate the API client from the OpenAPI spec
+npm run generate_api
+
+# Generate TypeScript bindings from the Daml model
+npm run generate_daml_bindings
+
+# Build and run
+npm run build
+npm run scenario
+```
+
+The generated files appear in `generated/api/` (API types) and `generated/<package-name>/` (Daml model types).
+
+## Troubleshooting
+
+<Accordion title="No contracts returned from active-contracts query">
+Verify that the `activeAtOffset` in your request matches or is less than the `completionOffset` returned from the create command. Check the current ledger end with `curl localhost:7575/v2/state/ledger-end`.
+</Accordion>
+
+<Accordion title="HTTP 400 or 404 errors">
+Enable verbose mode to see the full request and response: `curl -v localhost:7575/...`. The response body contains a structured error message explaining what went wrong.
+</Accordion>
+
+<Accordion title="Canton sandbox not responding">
+Check the terminal where you started the sandbox for error output. Logs are also written to `<canton_installation>/logs/canton.log`.
+</Accordion>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Frontend Development" icon="browser" href="/appdev/building/frontend-dev">
+    Build a React frontend that uses the JSON API or a backend REST layer.
+  </Card>
+  <Card title="Backend Development" icon="server" href="/appdev/building/backend-dev">
+    Connect to the Ledger API with gRPC from Java or TypeScript.
+  </Card>
+  <Card title="App Architecture" icon="sitemap" href="/appdev/building/app-architecture">
+    Understand where the JSON API fits in the overall application architecture.
+  </Card>
+  <Card title="Canton Coin Integration" icon="coins" href="/appdev/building/canton-coin-integration">
+    Handle transaction costs in your Canton application.
+  </Card>
+</CardGroup>

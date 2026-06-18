@@ -1,0 +1,217 @@
+---
+title: "dApp SDK Integration Best Practices"
+sidebarTitle: "Best Practices"
+description: "Production-ready patterns for session management, error handling, event cleanup, and UX in Canton dApp SDK integrations."
+---
+
+Building a reliable dApp integration on Canton Network requires more than calling the right methods. This page covers the patterns that keep your application resilient across session states, wallet changes, and network conditions.
+
+## Initialise early and once
+
+Call `sdk.init()` as early as possible in your application lifecycle — ideally on app mount, before any user interaction. This registers adapters, attempts to restore a prior session silently, and ensures that `connect()` can complete quickly when the user triggers it.
+
+```typescript
+import * as sdk from '@canton-network/dapp-sdk'
+
+// In your root component or app entry point
+useEffect(() => {
+  sdk.init().catch(console.error)
+}, [])
+```
+
+<Warning>
+Do not call `sdk.init()` inside an event handler or on every render. Calling it multiple times is safe but wasteful. Call it once at startup.
+</Warning>
+
+---
+
+## Check connection before calling protected methods
+
+Methods like `listAccounts()`, `getPrimaryAccount()`, and `prepareExecute()` require an active session. Use `isConnected()` to gate them without triggering a login prompt.
+
+```typescript
+const { isConnected } = await sdk.isConnected()
+
+if (!isConnected) {
+  // Show a "Connect Wallet" button instead of making protected calls
+  return
+}
+
+const accounts = await sdk.listAccounts()
+```
+
+---
+
+## Keep UI in sync with wallet events
+
+Do not cache account or connection state in component-local variables. Instead, subscribe to SDK events and update your application state reactively. This ensures your UI reflects the wallet's actual state even when the user changes accounts or disconnects from the wallet's own UI.
+
+```typescript
+import * as sdk from '@canton-network/dapp-sdk'
+
+// Subscribe on mount
+const handleAccounts = (accounts) => {
+  const primary = accounts.find((a) => a.primary)
+  setPartyId(primary?.partyId ?? null)
+}
+
+const handleStatus = (status) => {
+  setConnected(status.connection.isConnected)
+}
+
+sdk.onAccountsChanged(handleAccounts)
+sdk.onStatusChanged(handleStatus)
+
+// Unsubscribe on unmount
+return () => {
+  sdk.offAccountsChanged(handleAccounts)
+  sdk.offStatusChanged(handleStatus)
+}
+```
+
+---
+
+## Handle transaction lifecycle states
+
+`prepareExecute()` is asynchronous and goes through multiple states before completing. Subscribe to `onTxChanged` to give users accurate feedback at each stage.
+
+```typescript
+sdk.onTxChanged((tx) => {
+  switch (tx.status) {
+    case 'pending':
+      setTxState('Waiting for approval...')
+      break
+    case 'signed':
+      setTxState('Signed — submitting...')
+      break
+    case 'executed':
+      setTxState(`Success! Update ID: ${tx.payload.updateId}`)
+      break
+    case 'failed':
+      setTxState(`Failed: ${tx.payload?.message ?? 'Unknown error'}`)
+      break
+  }
+})
+```
+
+<Tip>
+Always show the `updateId` to users after a successful transaction. This lets them locate the transaction in their wallet's history and use it for proof-of-transfer purposes.
+</Tip>
+
+---
+
+## Remove event listeners on unmount
+
+Every `on*` subscription allocates memory. Always clean up listeners when the subscribing component or service is torn down.
+
+```typescript
+// Pattern: capture the handler reference so you can remove it exactly
+const handler = (status) => { /* ... */ }
+sdk.onStatusChanged(handler)
+
+// On cleanup:
+sdk.offStatusChanged(handler)
+```
+
+---
+
+## Register custom adapters before connecting
+
+If you need WalletConnect or a custom remote gateway, pass them to `sdk.init()` — not `sdk.connect()`. Adapters registered after init will not appear in the picker.
+
+```typescript
+import { WalletConnectAdapter, RemoteAdapter } from '@canton-network/dapp-sdk'
+
+await sdk.init({
+  additionalAdapters: [
+    WalletConnectAdapter.create({
+      projectId: import.meta.env.VITE_WC_PROJECT_ID,
+    }),
+    new RemoteAdapter({
+      name: 'Corporate Gateway',
+      rpcUrl: 'https://wallet.corp.example/api/v0/dapp',
+    }),
+  ],
+})
+```
+
+---
+
+## Handle errors gracefully
+
+Network calls through the SDK can fail. Wrap calls in try/catch and display meaningful feedback rather than leaving the UI in a broken state.
+
+```typescript
+try {
+  await sdk.prepareExecute(command)
+} catch (error) {
+  if (error.code === 'USER_REJECTED') {
+    // User cancelled — not an error the app should surface as a failure
+    setTxState('Cancelled')
+  } else if (error.code === 'INSUFFICIENT_TRAFFIC') {
+    setTxState('Your wallet needs more traffic. Please top up Canton Coin.')
+  } else {
+    setTxState(`Transaction failed: ${error.message}`)
+    console.error(error)
+  }
+}
+```
+
+---
+
+## Use `getConnectedProvider()` for advanced use cases
+
+If you need direct access to the CIP-103 provider — for example, to call a method not yet wrapped by the SDK — use `sdk.getConnectedProvider()`.
+
+```typescript
+const provider = sdk.getConnectedProvider()
+if (!provider) return
+
+// Direct provider call
+const version = await provider.request({
+  method: 'ledgerApi',
+  params: { requestMethod: 'GET', resource: '/v2/version' },
+})
+```
+
+---
+
+## Environment-specific adapter configuration
+
+Use environment variables to control which gateways are registered, so your local development environment doesn't accidentally point at production.
+
+```typescript
+await sdk.init({
+  additionalAdapters: import.meta.env.PROD
+    ? [new RemoteAdapter({ name: 'Mainnet Gateway', rpcUrl: import.meta.env.VITE_GATEWAY_URL })]
+    : [], // use SDK defaults in development
+})
+```
+
+---
+
+## Summary checklist
+
+| Practice | Why it matters |
+|---|---|
+| Call `sdk.init()` once on app mount | Enables silent session restore before user interaction |
+| Gate protected calls with `isConnected()` | Avoids unexpected login prompts |
+| Subscribe to events for reactive state | UI stays accurate when wallet changes outside the dApp |
+| Remove all listeners on unmount | Prevents memory leaks in long-running SPAs |
+| Register adapters in `init()`, not `connect()` | Ensures custom wallets appear in the picker |
+| Wrap calls in try/catch | Surfaces actionable errors to users |
+| Display `updateId` after success | Enables proof-of-transfer and support queries |
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="dApp SDK Usage" icon="code" href="/integrations/dapp-sdk/usage">
+  Full reference for all SDK methods and events.
+</Card>
+
+<Card title="Wallet Provider Integration" icon="plug" href="/integrations/dapp-sdk/wallet-provider">
+  Build a wallet that integrates with the dApp SDK discovery system.
+</Card>
+
+</CardGroup>

@@ -1,0 +1,199 @@
+---
+title: "Security Hardening for Canton Validator Nodes"
+sidebarTitle: "Security"
+description: "Harden your Canton validator with OIDC authentication, network restrictions, KMS integration, and ingress controls to protect keys and on-chain assets."
+---
+
+Security is critical for Canton validators because your private keys control access to on-chain assets and your node's identity on the Global Synchronizer. A compromised validator can result in permanent loss of Canton Coins and loss of your network identity. This page covers the most important security hardening steps for both Docker Compose and Kubernetes deployments.
+
+## Enable authentication
+
+The most impactful single security improvement you can make is enabling proper OIDC authentication. The default self-signed token setup gives anyone with network access to your machine full control over your wallet.
+
+<Warning>
+The default Docker Compose deployment uses self-signed tokens. Anyone with access to your machine or its network interface can log in to your wallet as any user. Enable authentication before exposing your node to any network outside your local machine.
+</Warning>
+
+### Docker Compose
+
+Configure the authentication environment variables in your `.env` file and restart with the `-a` flag:
+
+```bash
+./start.sh -s "<SPONSOR_SV_URL>" -o "" -p "<party_hint>" -w -a
+```
+
+See the [Docker Compose deployment guide](/global-synchronizer/deployment/docker-compose#configuring-authentication) for the full list of required variables.
+
+### Kubernetes
+
+Create the required authentication secrets and configure your OIDC provider URLs in your `participant-values.yaml` and `standalone-validator-values.yaml` files. See the [Kubernetes deployment guide](/global-synchronizer/deployment/kubernetes#configure-authentication) for the complete setup procedure.
+
+Set dedicated JWT audience values for each environment (DevNet, TestNet, MainNet) to prevent tokens issued for one network from being usable on another.
+
+## Restrict network access
+
+### Limit ingress to required routes only
+
+For Kubernetes deployments, expose only the routes that are functionally required:
+
+| Exposed route | Required for |
+|---------------|-------------|
+| `https://wallet.validator.YOUR_HOSTNAME` | Wallet UI |
+| `https://wallet.validator.YOUR_HOSTNAME/api/validator` | Validator API (wallet backend) |
+| `https://cns.validator.YOUR_HOSTNAME` | CNS UI |
+| `https://cns.validator.YOUR_HOSTNAME/api/validator` | Validator API (CNS backend) |
+
+Do not expose any other service or port. Restrict access to the above routes to trusted IP ranges wherever possible.
+
+<Warning>
+Any additional exposed port or service represents a security risk. Evaluate every exposure decision carefully. The Canton Admin API in particular must never be publicly exposed — it does not support authentication.
+</Warning>
+
+### Docker Compose network isolation
+
+The default Docker Compose deployment does not support external ingress or TLS. Keep the deployment local to your machine and do not expose the `.localhost` ports to external networks. Use firewall rules or network policies to prevent external access.
+
+## Use an external KMS for participant keys
+
+By default, the Canton participant generates its cryptographic keys and stores them in its Postgres database. To improve key security, configure an external Key Management System (KMS) so that private keys are generated and stored outside of Canton, and all cryptographic operations go through the KMS.
+
+<Note>
+KMS integration is supported only for Kubernetes (Helm chart) deployments. Docker Compose deployments do not currently support external KMS.
+</Note>
+
+<Warning>
+You cannot migrate an existing participant from non-KMS to KMS operation. The participant's root namespace key cannot be rotated, and importing it into a KMS would reduce the security benefit. To use KMS, you must deploy a fresh validator from scratch and transfer your assets from the old validator.
+</Warning>
+
+### Supported KMS providers
+
+| Provider | Mode |
+|----------|------|
+| AWS KMS | Envelope encryption or external key storage |
+| GCP KMS | Envelope encryption or external key storage |
+| Driver-based KMS | Custom integration via the Canton KMS Driver API |
+
+### Setting up a fresh KMS-enabled validator
+
+To deploy a new validator with KMS from the start:
+
+<Steps>
+  <Step title="Configure the KMS provider in the participant Helm chart">
+    For external key storage (keys generated and stored entirely in the KMS), add the following to your `participant-values.yaml`:
+
+    ```yaml
+    # For AWS KMS
+    additionalConfig: |
+      canton.participants.participant.crypto.provider = kms
+      canton.participants.participant.crypto.kms {
+        type = aws
+        region = us-east-1
+        multi-region-key = false
+        audit-logging = true
+      }
+    ```
+
+    ```yaml
+    # For GCP KMS
+    additionalConfig: |
+      canton.participants.participant.crypto.provider = kms
+      canton.participants.participant.crypto.kms {
+        type = gcp
+        location-id = us-east1
+        project-id = your-project-id
+        key-ring-id = your-key-ring
+        audit-logging = true
+      }
+    ```
+  </Step>
+
+  <Step title="Grant the required IAM permissions">
+    **AWS KMS — external key storage:**
+    - `kms:CreateKey`
+    - `kms:TagResource`
+    - `kms:Decrypt`
+    - `kms:Sign`
+    - `kms:DescribeKey`
+    - `kms:GetPublicKey`
+
+    **GCP KMS — external key storage:**
+    - `cloudkms.cryptoKeyVersions.create`
+    - `cloudkms.cryptoKeyVersions.useToDecrypt`
+    - `cloudkms.cryptoKeyVersions.useToSign`
+    - `cloudkms.cryptoKeyVersions.get`
+    - `cloudkms.cryptoKeyVersions.viewPublicKey`
+  </Step>
+
+  <Step title="Deploy a fresh participant">
+    Deploy the participant chart with your KMS configuration **before** any data is written. Canton will automatically generate the required keys in the KMS during first startup.
+
+    Then deploy the validator app and complete the onboarding process as normal.
+  </Step>
+
+  <Step title="Transfer assets from your old validator">
+    If you are replacing an existing non-KMS validator:
+    1. Set up the new KMS-enabled validator and verify it is connected to the network.
+    2. Transfer all Canton Coins and other relevant assets from the old validator to the new one.
+    3. Retire the old validator.
+  </Step>
+</Steps>
+
+For detailed KMS configuration options, see the [Key Management](/global-synchronizer/operations/key-management) page.
+
+## Protect node identity backups
+
+Your node identity backup contains your participant's private keys (for non-KMS deployments). Anyone with access to this backup can impersonate your node on the network.
+
+- Store identity backups in an encrypted secret manager (e.g. AWS Secrets Manager, GCP Secret Manager, HashiCorp Vault).
+- Restrict access to the secret to the minimum set of personnel and automated processes that require it.
+- Do not store identity backups in version control, object storage without encryption, or alongside other non-sensitive data.
+- Rotate your backup access credentials periodically.
+
+See [Backups](/global-synchronizer/operations/backups) for instructions on taking identity backups.
+
+## Enable KMS audit logging
+
+Both AWS and GCP KMS support audit logging of all cryptographic operations. Enable this to maintain an audit trail of key usage:
+
+```hocon
+canton.participants.participant.crypto.kms {
+  type = aws  # or gcp
+  audit-logging = true
+}
+```
+
+To write KMS audit logs to a dedicated file, set the `KMS_LOG_FILE_NAME` environment variable. See the [KMS Operations](/global-synchronizer/operations/key-management) page for logging configuration options.
+
+## Session key security
+
+Canton uses session keys to reduce expensive KMS calls during protocol execution. Session keys are stored in memory and increase the attack surface slightly. You can disable them if your security requirements demand it, at the cost of performance:
+
+**Disable session encryption keys:**
+
+```scala
+canton.participants.participant.caching.session-encryption-key-cache.enabled = false
+```
+
+**Disable session signing keys (KMS deployments only):**
+
+```scala
+canton.participants.participant.crypto.kms.session-signing-keys.enabled = false
+```
+
+Alternatively, reduce the session key lifetime instead of disabling them entirely:
+
+```scala
+canton.participants.participant.caching.session-encryption-key-cache {
+  enabled = true
+  sender-cache {
+    expire-after-timeout = 5s
+  }
+  receiver-cache {
+    expire-after-timeout = 5s
+  }
+}
+```
+
+## Run containers as non-root
+
+The Kubernetes Helm charts run all validator containers as non-root user 1001:1001 by default. Do not override this behaviour. If your storage provider has volume ownership issues, use init containers to fix permissions rather than running the main container as root. See the [Kubernetes deployment guide](/global-synchronizer/deployment/kubernetes#volume-ownership) for the recommended init container approach.

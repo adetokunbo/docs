@@ -1,0 +1,177 @@
+---
+title: "Integrating Wallet Providers with the dApp SDK"
+sidebarTitle: "Wallet Provider"
+description: "Learn how wallets and browser extensions register with the Canton dApp SDK to appear in the wallet picker and handle transaction signing."
+---
+
+This guide is for **wallet authors and browser-extension developers** who want their product to appear in the dApp SDK's wallet picker when a user calls `sdk.connect()`. If you are building a dApp that simply _uses_ wallets, see the [Usage guide](/integrations/dapp-sdk/usage) instead.
+
+When `sdk.connect()` is called, the SDK discovers available wallets through three sources — remote gateway entries, window-injected providers, and announcement events — merges them, deduplicates by `providerId`, and displays them in the picker. Each source corresponds to a different integration path.
+
+## What the SDK registers by default on `connect()`
+
+<CardGroup cols={3}>
+
+<Card title="Remote Adapters" icon="cloud">
+  Built-in and configured Wallet Gateway URLs (HTTP/SSE CIP-103 bridge) registered as `RemoteAdapter` entries.
+</Card>
+
+<Card title="Injected Providers" icon="window">
+  Provider-shaped objects found on `window.canton` or namespaced sub-properties (e.g. `window.canton.myBrand`).
+</Card>
+
+<Card title="Announced Extensions" icon="megaphone">
+  Browser extensions that dispatch a `canton:announceProvider` event after the SDK fires `canton:requestProvider`.
+</Card>
+
+</CardGroup>
+
+---
+
+## Option 1 — Remote wallet gateway (`RemoteAdapter`)
+
+Server-side wallets such as the [Wallet Gateway](/integrations/wallet-gateway/overview) are not injected into the page. They are registered by URL.
+
+The SDK ships with a default list of known gateway URLs. To add your own, instruct dApps to include your URL when calling `sdk.init()`:
+
+```typescript
+import { RemoteAdapter } from '@canton-network/dapp-sdk'
+
+await sdk.init({
+  additionalAdapters: [
+    new RemoteAdapter({
+      name: 'My Gateway',
+      rpcUrl: 'https://my-gateway.example/api/v0/dapp',
+    }),
+  ],
+})
+```
+
+Your gateway must implement the CIP-103 JSON-RPC interface on the configured `rpcUrl`.
+
+---
+
+## Option 2 — Injected window provider
+
+The SDK scans `window.canton` for objects that look like a CIP-103 provider (they must have `request`, `on`, `emit`, and `removeListener` methods).
+
+### Direct provider
+
+Set `window.canton` to your provider object:
+
+```typescript
+// In your extension's content script
+window.canton = myProvider // must be provider-shaped
+```
+
+The SDK assigns this the `providerId` `browser:canton`.
+
+### Namespaced provider
+
+To avoid conflicts with other extensions that may also set `window.canton`, expose your provider under a unique key:
+
+```typescript
+window.canton = window.canton || {}
+window.canton.myBrand = myProvider
+```
+
+The SDK assigns this the `providerId` `browser:canton.myBrand`. This approach lets multiple extensions coexist without overwriting each other.
+
+---
+
+## Option 3 — Announcement events (EIP-6963-style)
+
+If you cannot reliably inject into `window.canton`, use the Canton announcement protocol. This mirrors [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963) with Canton-specific event names.
+
+| Direction | Event name | Payload (`detail`) |
+|---|---|---|
+| dApp → wallets | `canton:requestProvider` | Optional; may be `{}` |
+| Wallet → dApp | `canton:announceProvider` | **`id`** (required), **`name`** (required), optional `icon`, optional `target` |
+
+In your extension's content script:
+
+```typescript
+window.addEventListener('canton:requestProvider', () => {
+  window.dispatchEvent(
+    new CustomEvent('canton:announceProvider', {
+      detail: {
+        id: 'com.example.mywallet',
+        name: 'My Wallet',
+        icon: 'data:image/svg+xml,...', // optional
+        target: 'com.example.mywallet', // postMessage routing key
+      },
+    })
+  )
+})
+```
+
+The SDK collects announcements for ~300 ms, then registers one `ExtensionAdapter` per `id` with `providerId` `browser:ext:<id>`. The extension must still pass the `detect()` handshake before it appears in the picker.
+
+---
+
+## Option 4 — Explicit registration by the dApp (`additionalAdapters`)
+
+You can ship instructions asking dApps to register a dedicated `ExtensionAdapter` for your wallet:
+
+```typescript
+import * as sdk from '@canton-network/dapp-sdk'
+import { ExtensionAdapter } from '@canton-network/dapp-sdk'
+
+await sdk.init({
+  additionalAdapters: [
+    new ExtensionAdapter({
+      providerId: 'browser:com.example.mywallet', // must be unique
+      name: 'My Wallet',
+      target: chrome.runtime.id, // must match the key your extension filters on
+    }),
+  ],
+})
+
+await sdk.connect()
+```
+
+Use a **stable, unique** `providerId` and ensure the same `target` value is used consistently in your extension's `WindowTransport` message handling.
+
+---
+
+## Choosing the right integration path
+
+| Goal | Recommended approach |
+|---|---|
+| Hosted/server-side wallet | `RemoteAdapter` with a public RPC URL |
+| Single extension, no collision risk | Inject provider at `window.canton` |
+| Multiple extensions or brands | `window.canton.<brand>` namespaced provider + `canton:announceProvider` |
+| Non-extension in-page script | Place provider at `window.<root>` or `window.<root>.<name>` |
+
+<Note>
+Appearing in the wallet picker (discovery) is separate from runtime correctness. After discovery, your wallet must implement the full [CIP-103](https://github.com/canton-foundation/cips/blob/main/cip-0103/cip-0103.md) JSON-RPC specification — including `connect`, `disconnect`, `listAccounts`, `prepareExecute`, `ledgerApi`, and all event emissions — for dApps to function correctly.
+</Note>
+
+## Adapter registration and discovery options
+
+You can also control which adapters appear by adjusting the `sdk.init()` call:
+
+```typescript
+// Keep SDK defaults + add your adapter
+await sdk.init({ additionalAdapters: [myAdapter] })
+
+// Replace SDK defaults entirely with your own list
+await sdk.init({ defaultAdapters: [myAdapter] })
+
+// Explicitly offer no remote gateways (injected/announced wallets only)
+await sdk.init({ defaultAdapters: [] })
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="dApp SDK Usage" icon="code" href="/integrations/dapp-sdk/usage">
+  Explore all dApp SDK methods from the dApp developer perspective.
+</Card>
+
+<Card title="Wallet Gateway" icon="server" href="/integrations/wallet-gateway/overview">
+  Deploy a remote Wallet Gateway that works as a `RemoteAdapter`.
+</Card>
+
+</CardGroup>

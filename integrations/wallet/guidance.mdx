@@ -1,0 +1,295 @@
+---
+title: "Wallet Integration Guidance for Developers"
+sidebarTitle: "Guidance"
+description: "Integrate with Canton Network as a wallet provider: onboard external parties, read ledger data, sign transactions, and support Canton Coin and USDCx."
+---
+
+Building a wallet on Canton Network means taking on responsibilities that go beyond safekeeping assets. Because Canton validators store private party data on behalf of their users, wallet providers also become custodians of their customers' data and privacy. This guide covers what you need to build a production-quality Canton wallet.
+
+## Canton Network fundamentals for wallet providers
+
+Canton differs from EVM chains in several important ways that affect wallet architecture.
+
+### Parties, not addresses
+
+In Canton, **parties** are the core on-ledger identities — analogous to addresses or EOAs on other blockchains, but with important differences:
+
+- Creating a party has an associated cost and creates persistent state on the validator node. Do not use parties as ephemeral deposit addresses.
+- Party IDs have the format `partyHint::fingerprint` where the fingerprint is a SHA-256 hash of the public key prefixed with `12`.
+- Parties are either **internal** (signing keys held by the validator) or **external** (signing keys held externally, requiring a signature alongside every transaction). For wallet providers, external parties are the correct model.
+
+**Recommended party-to-account ratios:**
+- Wallets: one party per key pair
+- Custodians: one party per account or wallet
+- Exchanges: one or a few parties for the exchange vault; use memo tags for tracking deposits
+
+### You need a validator node
+
+To offer Canton services, you need a **validator node** that hosts your users' parties. You can self-host a node or use a [node-as-a-service provider](https://sync.global/current-validators-offering-nodes/).
+
+Run nodes in all three environments: **DevNet**, **TestNet**, and **MainNet** — so you can test your integration before network upgrades reach production.
+
+### Data access requires the hosting validator
+
+Unlike EVM chains where any node can serve all data, Canton validators only have access to data for the parties they host. To read a party's state or submit transactions on its behalf, you must connect to the specific validator node that hosts it.
+
+---
+
+## Installing the Wallet SDK
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install @canton-network/wallet-sdk
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add @canton-network/wallet-sdk
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add @canton-network/wallet-sdk
+    ```
+  </Tab>
+</Tabs>
+
+For browser-only dApp development with a smaller bundle, use the [dApp SDK](/integrations/dapp-sdk/overview) instead.
+
+---
+
+## Creating an external party (wallet)
+
+External parties require a signing key pair that you generate and control. The Wallet SDK handles the topology transaction flow.
+
+### Quick party allocation
+
+```typescript
+import { SDK, localNetStaticConfig } from '@canton-network/wallet-sdk'
+
+const sdk = await SDK.create({
+  auth: {
+    method: 'self_signed',
+    issuer: 'unsafe-auth',
+    credentials: {
+      clientId: 'ledger-api-user',
+      clientSecret: 'unsafe',
+      audience: 'https://canton.network.global',
+      scope: '',
+    },
+  },
+  ledgerClientUrl: localNetStaticConfig.LOCALNET_APP_USER_LEDGER_URL,
+})
+
+const key = sdk.keys.generate()
+
+await sdk.party.external
+  .create(key.publicKey, { partyHint: 'my-wallet-1' })
+  .sign(key.privateKey)
+  .execute()
+```
+
+### Key generation
+
+By default, the SDK generates **Ed25519** key pairs. You can also derive keys from a BIP-39 mnemonic for deterministic recovery:
+
+```typescript
+import { getPublicKeyFromPrivate } from '@canton-network/wallet-sdk'
+import * as bip39 from 'bip39'
+import naclUtil from 'tweetnacl-util'
+
+const mnemonic = bip39.generateMnemonic(256)
+const seed = await bip39.mnemonicToSeed(mnemonic)
+const privateKey = naclUtil.encodeBase64(seed.slice(0, 32))
+const publicKey = getPublicKeyFromPrivate(privateKey)
+```
+
+### Generating the fingerprint
+
+The fingerprint is the SHA-256 hash of the public key, used to construct the full party ID:
+
+```typescript
+const fingerprint = await sdk.keys.fingerprint(keys.publicKey)
+// Party ID = `${partyHint}::${fingerprint}`
+```
+
+---
+
+## Required features for Canton wallet integration
+
+Your wallet must support the following to be considered a full Canton wallet integration:
+
+<CardGroup cols={2}>
+
+<Card title="CIP-0056 Token Standard" icon="coins">
+  Implement the Canton Token Standard interfaces to hold and transfer assets across all compliant tokens on the network.
+</Card>
+
+<Card title="Canton Coin and USDCx" icon="dollar-sign">
+  Explicitly support CC (pre-installed on all validators) and USDCx (issued via the Digital Asset Registry).
+</Card>
+
+<Card title="Memo Tag Support" icon="tag">
+  Support the `splice.lfdecentralizedtrust.org/reason` metadata field so users can send deposits to exchanges with account identifiers.
+</Card>
+
+<Card title="UTXO Management" icon="layer-group">
+  Consolidate UTXOs to reduce holding fees and keep the number of inputs per transfer under the 100-UTXO limit.
+</Card>
+
+</CardGroup>
+
+---
+
+## Preparing, signing, and executing transactions
+
+The external signing flow follows these steps for every transaction:
+
+<Steps>
+  <Step title="Create a command">
+    Assemble the Daml command (CreateCommand or ExerciseCommand) with the required arguments and any disclosed contracts.
+  </Step>
+  <Step title="Prepare">
+    Send the command to your validator node's Ledger API. The node returns an unsigned transaction and a hash to sign.
+  </Step>
+  <Step title="Validate">
+    Decode the prepared transaction, verify its contents match your intent, and independently compute the hash to confirm it matches the one provided by the node.
+  </Step>
+  <Step title="Sign">
+    Sign the hash with the party's private key using `signTransactionHash()`.
+  </Step>
+  <Step title="Execute">
+    Submit the signed transaction. The ledger assigns an `updateId` and `completionOffset` on success.
+  </Step>
+</Steps>
+
+```typescript
+import { SDK, signTransactionHash, localNetStaticConfig } from '@canton-network/wallet-sdk'
+
+const sdk = await SDK.create({
+  auth: TOKEN_PROVIDER_CONFIG_DEFAULT,
+  ledgerClientUrl: localNetStaticConfig.LOCALNET_APP_USER_LEDGER_URL,
+})
+
+const myParty = EXISTING_PARTY_1
+const keys = EXISTING_PARTY_1_KEYS
+
+const pingCommand = [
+  {
+    CreateCommand: {
+      templateId: '#canton-builtin-admin-workflow-ping:Canton.Internal.Ping:Ping',
+      createArguments: {
+        id: crypto.randomUUID(),
+        initiator: myParty,
+        responder: myParty,
+      },
+    },
+  },
+]
+
+// Prepare → sign → execute in one chain
+await sdk.ledger
+  .prepare({ partyId: myParty, commands: pingCommand })
+  .sign(keys.privateKey)
+  .execute({ partyId: myParty })
+```
+
+---
+
+## Token Standard transfers
+
+Use the `sdk.token` namespace to create, list, and manage token standard holdings and transfers.
+
+```typescript
+// List holdings (UTXOs)
+const utxos = await sdk.token.utxos.list({ partyId: myParty })
+
+// Create a transfer
+const [transferCommand, disclosedContracts] = await sdk.token.transfer.create({
+  sender: senderPartyId,
+  recipient: receiverPartyId,
+  amount: '100',
+  instrumentId: 'Amulet',
+  registryUrl: localNetStaticConfig.LOCALNET_REGISTRY_API_URL,
+})
+
+await sdk.ledger
+  .prepare({ partyId: senderPartyId, commands: transferCommand, disclosedContracts })
+  .sign(senderKeys.privateKey)
+  .execute({ partyId: senderPartyId })
+```
+
+For the full transfer, accept, reject, and withdraw flow, see the [Token Standard deep dive](/integrations/overview).
+
+---
+
+## Traffic management
+
+Traffic fees are paid at the **validator node level**, not per party. Your node's traffic balance is consumed whenever it broadcasts a transaction to the Global Synchronizer. Key points:
+
+- A trickle of free traffic is provided every 10 minutes (each mining round).
+- You can purchase additional traffic by burning Canton Coin.
+- Configure [automatic traffic purchases](/global-synchronizer/deployment/kubernetes) so your node stays funded without manual intervention.
+- Monitor your traffic balance and set alerts before it runs out.
+
+---
+
+## Handling the 10-minute signing window for Canton Coin
+
+Canton Coin transactions must reference an active `OpenMiningRound` contract, which expires after approximately 20 minutes. If your signing process takes longer (for example, due to cold storage or multi-party approval), use one of these approaches:
+
+- **Incoming transfers:** Enable transfer pre-approvals. The receiver signs a long-lived `TransferPreapproval` contract once, which authorises incoming transfers without interactive signing.
+- **Outgoing transfers:** Use `TransferCommand` delegation. The user signs a long-lived instruction (valid up to 24 hours) that a Super Validator executes when a suitable mining round is available.
+
+<Note>
+If you see `LOCAL_VERDICT_INACTIVE_CONTRACTS` errors, the mining round expired before the transaction was submitted. Switch to pre-approvals or `TransferCommand` delegation for your signing flow.
+</Note>
+
+---
+
+## Multi-hosting parties
+
+For resilience and disaster recovery, you can host a party on multiple validator nodes simultaneously. All data for the party is replicated to each hosting node, eliminating single points of failure.
+
+To multi-host a party, include additional validator endpoints when creating it:
+
+```typescript
+const party = await sdk.party.external
+  .create(keys.publicKey, {
+    partyHint: 'my-resilient-wallet',
+    confirmingParticipantEndpoints: [
+      {
+        url: new URL('http://second-validator:3975'),
+        tokenProviderConfig: TOKEN_PROVIDER_CONFIG_DEFAULT,
+      },
+    ],
+  })
+  .sign(keys.privateKey)
+  .execute()
+```
+
+---
+
+## Optional but recommended features
+
+| Feature | Why it matters |
+|---|---|
+| **Transfer pre-approvals** | Enables 1-step transfers and earns application rewards for incoming deposits |
+| **CIP-103 dApp support** | Allows third-party dApps to connect to your wallet |
+| **USDCx xReserve integration** | Full support for USDC deposits and withdrawals on Canton Network |
+| **Pre-approvals for DA Registry assets** | Broader asset support for institutional users |
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Exchange Integration" icon="building-columns" href="/integrations/wallet/exchange-integration">
+  Build deposit and withdrawal workflows for exchange integration.
+</Card>
+
+<Card title="Proof of Transfer" icon="certificate" href="/integrations/wallet/proof-of-transfer">
+  Enable users to verify transfers using the network explorer.
+</Card>
+
+</CardGroup>

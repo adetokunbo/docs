@@ -1,0 +1,257 @@
+---
+title: "Frontend Development for Canton Applications"
+sidebarTitle: "Frontend Dev"
+description: "Build a React frontend for Canton apps using TypeScript bindings, OpenAPI clients, and wallet integration."
+---
+
+The frontend is the user-facing layer of your Canton application. This page uses [cn-quickstart](https://github.com/digital-asset/cn-quickstart) as a running example — a full-stack reference application implementing a software licensing workflow. The [cn-quickstart frontend](https://github.com/digital-asset/cn-quickstart/tree/main/quickstart/frontend) is a React application built with TypeScript and Vite. It communicates with the backend over HTTP using types generated from a shared OpenAPI schema. The patterns shown here — connecting to the backend, displaying contract data, handling authentication — apply to any Canton frontend.
+
+## Connecting to the Backend
+
+In cn-quickstart, the frontend does not talk to the Ledger API directly — all ledger interactions go through the backend's REST endpoints. Canton does provide a [JSON API](/appdev/building/json-api) that frontends can use for direct ledger access, but the cn-quickstart architecture routes everything through the backend for clear separation of concerns.
+
+The API client is configured in `api.ts` using the `openapi-client-axios` library, which reads the OpenAPI schema and produces a typed HTTP client:
+
+```typescript
+import OpenAPIClientAxios from 'openapi-client-axios';
+import type { Client } from './openapi';
+import schema from '../../common/openapi.yaml';
+
+const api = new OpenAPIClientAxios({ definition: schema });
+export const getClient = (): Promise<Client> => api.getClient<Client>();
+```
+
+The shared `common/openapi.yaml` defines every endpoint, request body, and response shape. The `openapi-client-axios` library generates a typed `Client` interface from this spec at build time, so every API call in the frontend is type-checked against the backend's contract:
+
+```typescript
+import type { Client } from './openapi';
+
+async function fetchLicenses(client: Client) {
+  const response = await client.getLicenses();
+  return response.data; // typed as License[]
+}
+```
+
+If the backend API changes, the frontend build breaks rather than failing silently at runtime.
+
+## TypeScript Code Generation
+
+The cn-quickstart frontend generates its TypeScript types from the OpenAPI spec using the `gen:openapi` script in `package.json`:
+
+```json
+{
+  "scripts": {
+    "gen:openapi": "openapicmd typegen ../../common/openapi.yaml > src/openapi.d.ts",
+    "build": "npm run gen:openapi && tsc && vite build"
+  }
+}
+```
+
+The `build` script runs type generation before compilation, so TypeScript types always match the OpenAPI schema.
+
+Separately, `dpm codegen-js` generates TypeScript types from your compiled DAR file. These types mirror your Daml templates, choices, and data types:
+
+```bash
+dpm codegen-js .daml/dist/your-app-1.0.0.dar -o frontend/src/daml-types/
+```
+
+<Accordion title="When to use DAR-generated types vs. OpenAPI types">
+- **Fully mediated (cn-quickstart default)** — The frontend uses OpenAPI-generated types from the backend's REST schema. The Daml-generated TypeScript types are not needed in the frontend because the backend translates between ledger concepts and REST DTOs.
+- **Direct ledger access via JSON API** — The frontend submits commands through the JSON API using the Daml-generated TypeScript bindings. This gives tighter integration with the ledger but requires the frontend to handle party IDs, contract IDs, and command submission directly.
+
+For most applications, the fully mediated approach is simpler.
+</Accordion>
+
+## Application Structure
+
+The cn-quickstart frontend uses React Context providers for state management. `App.tsx` composes them at the top level:
+
+```tsx
+function App() {
+  return (
+    <UserProvider>
+      <LicenseProvider>
+        <WalletProvider>
+          <Router>
+            <Routes>
+              <Route path="/" element={<LicensesView />} />
+              <Route path="/profile" element={<ProfileView />} />
+            </Routes>
+          </Router>
+        </WalletProvider>
+      </LicenseProvider>
+    </UserProvider>
+  );
+}
+```
+
+Each domain has its own store under `stores/` that wraps a React Context with the API calls and state for that domain. The stores use the typed `Client` from the OpenAPI schema for all backend communication.
+
+## Displaying Contract Data
+
+The frontend fetches contract data from the backend's GET endpoints and renders it in React components. The `licenseStore` manages license state and API calls:
+
+```tsx
+export function LicenseProvider({ children }: { children: ReactNode }) {
+  const [licenses, setLicenses] = useState<License[]>([]);
+
+  const fetchLicenses = useCallback(async () => {
+    const client = await getClient();
+    const response = await client.getLicenses();
+    setLicenses(response.data);
+  }, []);
+
+  return (
+    <LicenseContext.Provider value={{ licenses, fetchLicenses }}>
+      {children}
+    </LicenseContext.Provider>
+  );
+}
+```
+
+`LicensesView.tsx` consumes this store and renders the data with periodic polling to keep the UI current:
+
+```tsx
+export function LicensesView() {
+  const { licenses, fetchLicenses } = useLicenseStore();
+
+  useEffect(() => {
+    fetchLicenses();
+    const interval = setInterval(fetchLicenses, 5000);
+    return () => clearInterval(interval);
+  }, [fetchLicenses]);
+
+  return (
+    <table>
+      <tbody>
+        {licenses.map(license => (
+          <tr key={license.contractId}>
+            <td>{license.licenseNum}</td>
+            <td>{license.expiresAt}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+```
+
+Because the backend handles all ledger translation, the frontend works with plain JSON objects. Fields like `contractId`, `expiresAt`, and `licenseNum` appear as simple strings and numbers — not ledger-specific types.
+
+## Exercising Choices via the Backend
+
+When the user takes an action such as renewing or expiring a license, the frontend posts to the backend's REST API. Each request includes a unique command ID that the backend passes to the Ledger API for deduplication:
+
+```tsx
+const renewLicense = useCallback(async (contractId: string) => {
+  const client = await getClient();
+  const commandId = crypto.randomUUID();
+  await client.renewLicense(contractId, commandId, {
+    meta: { data: {} }
+  });
+  await fetchLicenses(); // refresh after action
+}, [fetchLicenses]);
+```
+
+The `crypto.randomUUID()` call produces a UUID using the browser's built-in API. The backend forwards this ID to the Ledger API, which uses it to prevent duplicate command submission if the user retries an action.
+
+## Authentication
+
+Canton applications typically use OAuth2 / OpenID Connect (OIDC) for user authentication. On LocalNet, cn-quickstart uses Keycloak as the identity provider. The backend handles the OAuth2 flow, and the frontend manages session state through the `userStore`:
+
+```tsx
+export function UserProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<AuthenticatedUser | null>(null);
+
+  const fetchUser = useCallback(async () => {
+    const client = await getClient();
+    try {
+      const response = await client.getAuthenticatedUser();
+      setUser(response.data);
+    } catch {
+      setUser(null);
+    }
+  }, []);
+
+  return (
+    <UserContext.Provider value={{ user, fetchUser }}>
+      {children}
+    </UserContext.Provider>
+  );
+}
+```
+
+The `AuthenticatedUser` type (from the OpenAPI spec) includes the user's name, whether they're an admin, and their wallet URL. Components use this to conditionally render admin-only features and to link to the Splice wallet. The backend handles all authorization decisions — the frontend is only responsible for checking whether the user is logged in and displaying the appropriate UI.
+
+## Wallet Integration
+
+Applications that involve Canton Coin payments integrate with a wallet component in the frontend. In cn-quickstart, the license renewal flow triggers a payment through the Splice wallet system:
+
+<Steps>
+  <Step title="User initiates renewal">
+    The user clicks "Renew License" in the UI, which calls `renewLicense()` in the license store.
+  </Step>
+  <Step title="Backend creates an allocation request">
+    The backend exercises the `License_Renew` choice, creating a `LicenseRenewalRequest` contract that implements the Splice `AllocationRequest` interface.
+  </Step>
+  <Step title="Splice wallet detects the request">
+    The Splice wallet creates an `AppPaymentRequest` for the user to approve in their wallet UI.
+  </Step>
+  <Step title="Payment settles">
+    Once payment is confirmed, the provider calls `completeLicenseRenewal()` to create the renewed license.
+  </Step>
+</Steps>
+
+The user's wallet URL comes from the `AuthenticatedUser` object and is used to link to the Splice wallet for payment approval.
+
+## Development Workflow
+
+<Tabs>
+  <Tab title="Full rebuild">
+    ```bash
+    # Rebuild Daml, regenerate bindings, restart all services
+    make build && make start
+    ```
+  </Tab>
+  <Tab title="Fast frontend iteration">
+    ```bash
+    # Run Vite dev server against a running LocalNet backend
+    cd quickstart/frontend
+    npm run dev
+    ```
+  </Tab>
+</Tabs>
+
+The Vite dev server proxies API requests to the backend. The proxy configuration in `vite.config.ts` routes `/api`, `/login`, and `/oauth2` paths to the backend:
+
+```typescript
+export default defineConfig({
+  plugins: [react(), ViteYaml()],
+  server: {
+    proxy: {
+      '/api': 'http://localhost:8080',
+      '/login': 'http://localhost:8080',
+      '/oauth2': 'http://localhost:8080',
+    }
+  }
+});
+```
+
+The `ViteYaml` plugin allows importing the OpenAPI YAML file directly as a JavaScript module, which is how `api.ts` loads the schema at build time.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Canton Coin Integration" icon="coins" href="/appdev/building/canton-coin-integration">
+    Understand how Canton Coin and traffic affect your application.
+  </Card>
+  <Card title="JSON Ledger API" icon="brackets-curly" href="/appdev/building/json-api">
+    Use the HTTP JSON API for direct ledger access from the browser.
+  </Card>
+  <Card title="Backend Development" icon="server" href="/appdev/building/backend-dev">
+    The backend service your frontend communicates with.
+  </Card>
+  <Card title="cn-quickstart frontend" icon="github" href="https://github.com/digital-asset/cn-quickstart/tree/main/quickstart/frontend">
+    Full working frontend implementation to reference.
+  </Card>
+</CardGroup>

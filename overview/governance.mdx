@@ -1,0 +1,169 @@
+---
+title: "Canton Network Governance"
+sidebarTitle: "Governance"
+description: "How Canton Network is governed: Super Validators, the Canton Foundation, Canton Improvement Proposals, and the voting process."
+---
+
+Canton Network governance is designed to be transparent, decentralized, and structured. The Canton Foundation sets network policies, Super Validators operate the infrastructure and vote on changes, and Canton Improvement Proposals (CIPs) provide the formal mechanism for proposing and ratifying any change to the network.
+
+## The Canton Foundation
+
+The **Canton Foundation (CF)** is an independent, non-profit body under the Linux Foundation that governs the Global Synchronizer.
+
+**Responsibilities:**
+
+- Set network policies and parameters
+- Coordinate protocol upgrades and maintenance
+- Oversee Super Validator participation
+- Manage governance of the Splice codebase
+- Review and commission featured applications
+
+The Foundation is the neutral steward of the network. It does not control any single validator or run day-to-day operations — that is the role of the Super Validators.
+
+## Super Validators
+
+Super Validators (SVs) are the institutions that operate the Global Synchronizer infrastructure and actively participate in network governance.
+
+### What Super Validators do
+
+| Responsibility | Description |
+|----------------|-------------|
+| **Infrastructure operation** | Run sequencer and mediator nodes for the Global Synchronizer |
+| **Governance participation** | Vote on network parameters, upgrades, and economic parameters |
+| **Validator sponsorship** | Sponsor new validators joining the network |
+| **Rewards distribution** | Receive infrastructure rewards and manage their distribution |
+
+### The Decentralized Synchronizer Operator (DSO)
+
+Super Validators operating active nodes together form the **DSO** — the Decentralized Synchronizer Operator. The DSO collectively:
+
+- Operates the synchronizer infrastructure
+- Makes governance decisions by vote
+- Manages Splice applications
+- Onboards new participants
+
+The DSO uses a **DSO party** — a special party construct — to collect signatures for joint actions and maintain synchronization infrastructure. No single SV controls the DSO party alone.
+
+## Canton Improvement Proposals (CIPs)
+
+Canton Improvement Proposals are the formal mechanism for proposing, discussing, and ratifying changes to Canton Network. Any significant change — technical, economic, or procedural — goes through the CIP process.
+
+### CIP types
+
+| Type | Purpose |
+|------|---------|
+| **Standards Track** | Technical specifications and on-chain standards |
+| **Process** | Governance and operational procedures |
+| **Informational** | General guidelines and non-binding information |
+
+### Why CIPs matter
+
+CIPs ensure that:
+
+- Changes are discussed openly before implementation
+- Standards enable interoperability between applications
+- The community has documented input on how the network evolves
+- Decisions are voted on and recorded for permanent reference
+
+### The CIP lifecycle
+
+<Steps>
+  <Step title="Draft">
+    Any community member, Super Validator, development team, or ecosystem participant can write a draft CIP following the CIP template.
+  </Step>
+  <Step title="Review">
+    The community reviews the draft, provides feedback, and proposes modifications. Discussion happens in community channels and the CIP repository.
+  </Step>
+  <Step title="Accepted">
+    Super Validators vote to accept the proposal for implementation.
+  </Step>
+  <Step title="Final">
+    The CIP is implemented and marked stable.
+  </Step>
+</Steps>
+
+A CIP can also be **Rejected** at any stage, with a documented rationale.
+
+### Who can propose a CIP
+
+CIPs can be proposed by:
+- Super Validators
+- Community members
+- Development teams
+- Any ecosystem participant
+
+### Finding CIPs
+
+| Resource | Content |
+|----------|---------|
+| [GitHub repository](https://github.com/global-synchronizer-foundation/cips) | All CIP documents |
+| [canton.foundation](https://canton.foundation) | Governance information and current SV list |
+| Community Slack channels | Discussion and early-stage proposals |
+
+## What governance covers
+
+Governance decisions apply across several areas of the network:
+
+| Area | Examples |
+|------|---------|
+| **Protocol parameters** | Transaction limits, timing windows |
+| **Economic parameters** | Traffic fee structures, reward distributions, holding fee rates |
+| **Membership** | SV admission requirements, validator onboarding criteria |
+| **Upgrades** | Protocol versions, upgrade schedules, migration procedures |
+| **Featured applications** | Which applications qualify for minting rewards |
+
+## Key CIPs to know
+
+<CardGroup cols={2}>
+  <Card title="CIP-0056: Token Standard" icon="coins" href="https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0056/cip-0056.md">
+    The Canton Network Token Standard — standard Daml interfaces for transfers, locks, and metadata.
+  </Card>
+  <Card title="CIP-0073: Liveness Rewards" icon="server" href="https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0073/cip-0073.md">
+    Weighted validator liveness rewards for SV-determined parties.
+  </Card>
+  <Card title="CIP-0078: Fee Removal" icon="file-lines" href="https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0078/cip-0078.md">
+    Eliminated transfer fees and lock fees for Canton Coin.
+  </Card>
+  <Card title="All CIPs" icon="github" href="https://github.com/global-synchronizer-foundation/cips">
+    Browse the complete list of Canton Improvement Proposals.
+  </Card>
+</CardGroup>
+
+## Contributing to governance
+
+To propose or contribute to a CIP:
+
+1. **Review existing CIPs** to understand the format and prior decisions
+2. **Discuss informally** in the community Slack channels before writing a formal proposal
+3. **Write a draft** following the CIP template in the GitHub repository
+4. **Submit for review** via a pull request on the CIP repository
+5. **Iterate** based on community and Super Validator feedback
+
+## Your rights as a participant
+
+Canton Network is designed so that no single entity can lock you in. If governance decisions are unacceptable to you:
+
+- You can exit to a different synchronizer while keeping your contracts and data
+- You can propose CIPs to change parameters you disagree with
+- You can operate your own synchronizer if consortium or regulatory requirements demand it
+
+<Tip>
+  When designing applications, anticipate protocol upgrades in your contract design. Well-designed Daml templates include upgrade paths so governance changes do not require you to rebuild from scratch.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Global Synchronizer" icon="globe" href="/overview/global-synchronizer">
+    Understand the infrastructure Super Validators operate.
+  </Card>
+  <Card title="Tokenomics" icon="chart-line" href="/overview/tokenomics">
+    How governance controls economic parameters.
+  </Card>
+  <Card title="CIP repository" icon="github" href="https://github.com/global-synchronizer-foundation/cips">
+    Browse and contribute to Canton Improvement Proposals.
+  </Card>
+  <Card title="Support" icon="headset" href="/overview/support">
+    Ask governance questions in the community channels.
+  </Card>
+</CardGroup>

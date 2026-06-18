@@ -1,0 +1,361 @@
+---
+title: "Monitoring Your Canton Validator: Metrics and Alerts"
+sidebarTitle: "Monitoring"
+description: "Set up Prometheus, Grafana, and ELK stack monitoring for your Canton validator node, check node health endpoints, and monitor ACS commitments."
+---
+
+Observability is critical for running a reliable Canton validator. This page covers how to wire up a monitoring stack, how to check your participant node's health programmatically, and how to monitor ACS (Active Contract Set) commitment exchange — a key indicator of synchronizer health.
+
+<Note>
+For a complete reference of Splice-specific metrics — what each component exposes, how to scrape them, and which metrics matter most for validators — see the [Splice Metrics Overview](/global-synchronizer/operations/monitoring), [Key Metrics](/global-synchronizer/operations/monitoring), and [Metrics Reference](/global-synchronizer/operations/monitoring) pages.
+</Note>
+
+## Prometheus metrics endpoint
+
+The Canton participant exposes metrics in the [Prometheus text format](https://github.com/prometheus/docs/blob/main/content/docs/instrumenting/exposition_formats.md#text-based-format) via an HTTP endpoint. Configure it in your participant HOCON configuration:
+
+```hocon
+canton {
+  monitoring.metrics.reporters = [{
+    type = prometheus
+    address = "0.0.0.0"
+    port = 10013
+  }]
+}
+```
+
+Once running, metrics are available at `http://<host>:10013/metrics`.
+
+## Example monitoring stack
+
+The following example shows how to connect Prometheus, Grafana, and the ELK stack (Elasticsearch, Logstash, Kibana) to your Canton participant using Docker Compose. This is a **demonstration setup** — do not use it for production without addressing the warnings below.
+
+<Warning>
+In this example setup: ports are exposed beyond what is operationally needed; Postgres and Elasticsearch persist data inside containers that are lost on teardown; passwords are stored in plaintext; network connections are not TLS-encrypted; and container memory is sized for light loads only. Harden each of these points before using any of this in production.
+</Warning>
+
+### Network
+
+```yaml
+version: "3.8"
+networks:
+  default:
+    name: monitoring
+    external: false
+```
+
+### Postgres
+
+```yaml
+services:
+  postgres:
+    image: postgres:17.5-bullseye
+    environment:
+      - POSTGRES_USER=pguser
+      - POSTGRES_PASSWORD=pgpass
+    volumes:
+      - ../etc/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: "pg_isready -U postgres"
+      interval: 5s
+      timeout: 5s
+      retries: 5
+```
+
+### Canton participant
+
+Mount your `.conf` and `.bootstrap` files and expose the metrics port:
+
+```yaml
+services:
+  participant1:
+    image: ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:${CANTON_VERSION}
+    volumes:
+      - ./participant1.conf:/canton/etc/participant1.conf
+      - ./participant1.bootstrap:/canton/etc/participant1.bootstrap
+    command: daemon --log-profile container --config etc/participant1.conf --bootstrap etc/participant1.bootstrap
+    ports:
+      - "10011:10011"   # Ledger API
+      - "10012:10012"   # Admin API
+      - "10013:10013"   # Prometheus metrics
+```
+
+A minimal participant configuration:
+
+```hocon
+canton {
+  participants {
+    participant1 {
+      storage {
+        type = postgres
+        config {
+          dataSourceClass = "org.postgresql.ds.PGSimpleDataSource"
+          properties = {
+            databaseName = "canton1db"
+            serverName = "postgres"
+            portNumber = "5432"
+            user = pguser
+            password = pgpass
+          }
+        }
+        ledger-api-jdbc-url = "jdbc:postgresql://postgres:5432/index1db?user=pguser&password=pgpass"
+      }
+      ledger-api {
+        port = 10011
+        address = "0.0.0.0"
+      }
+      admin-api {
+        port = 10012
+        address = "0.0.0.0"
+      }
+    }
+  }
+  monitoring.metrics.reporters = [{
+    type = prometheus
+    address = "0.0.0.0"
+    port = 10013
+  }]
+}
+```
+
+### Prometheus
+
+Configure Prometheus to scrape your participant and cAdvisor (for container metrics):
+
+```yaml
+services:
+  prometheus:
+    image: prom/prometheus:v2.40.6
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - 9090:9090
+```
+
+```yaml
+# prometheus.yml
+global:
+  scrape_interval: 15s
+  evaluation_interval: 1m
+
+scrape_configs:
+  - job_name: canton
+    static_configs:
+      - targets:
+          - participant1:10013
+
+  - job_name: cadvisor
+    static_configs:
+      - targets:
+          - cadvisor:8080
+    metric_relabel_configs:
+      - regex: "container_label_.*"
+        action: labeldrop
+```
+
+### Grafana
+
+```yaml
+services:
+  grafana:
+    image: grafana/grafana:9.3.1-ubuntu
+    volumes:
+      - ./grafana.ini:/etc/grafana/grafana.ini
+      - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/default.yml
+    ports:
+      - 3000:3000
+```
+
+Grafana datasource configuration:
+
+```yaml
+# grafana-datasources.yml
+apiVersion: 1
+datasources:
+  - name: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+```
+
+Access Grafana at `http://localhost:3000`. To import a community dashboard for container metrics, go to **Dashboards → Import** and enter dashboard ID `14282` (cAdvisor Exporter).
+
+### Log aggregation with ELK
+
+Containers can ship logs to Logstash via the GELF Docker log driver:
+
+```yaml
+x-logging: &logging
+  driver: gelf
+  options:
+    gelf-address: "udp://host.docker.internal:12201"
+
+services:
+  participant1:
+    logging:
+      <<: *logging
+```
+
+Logstash forwards logs to Elasticsearch, and Kibana provides a search UI. To set up a Kibana data view after first launch, navigate to `http://localhost:5601`, go to **Analytics → Discover**, and create a data view with index pattern `logs-*` and timestamp field `@timestamp`.
+
+## Checking participant node health
+
+### gRPC health endpoint
+
+The participant exposes the standard [gRPC Health Checking Protocol](https://github.com/grpc/grpc/blob/master/doc/health-checking.md) on its Ledger API port:
+
+```bash
+grpcurl -plaintext <host>:<ledger-api-port> grpc.health.v1.Health/Check
+```
+
+A healthy node returns:
+
+```json
+{
+  "status": "SERVING"
+}
+```
+
+Use `Watch` instead of `Check` for a streaming health subscription. Kubernetes readiness probes can be configured to use this endpoint:
+
+```yaml
+readinessProbe:
+  grpc:
+    port: <ledger-api-port>
+```
+
+### HTTP health endpoint
+
+For frameworks that do not support gRPC health checking, enable an HTTP health endpoint in your configuration:
+
+```hocon
+canton.monitoring.http-health-server.port = 8080
+```
+
+This exposes `http://<host>:8080/health` with the following HTTP status codes:
+
+| Code | Meaning |
+|------|---------|
+| `200` | Node is healthy (`SERVING`) |
+| `503` | Node is unhealthy (`NOT_SERVING`) |
+| `500` | Health check failed for another reason |
+
+Kubernetes HTTP readiness probe:
+
+```yaml
+readinessProbe:
+  httpGet:
+    port: 8080
+    path: /health
+```
+
+### Canton console health status
+
+From a Canton console connected to your node, run:
+
+```scala
+participant1.health.status
+```
+
+This shows uptime, connected synchronizers, active status, component health, and protocol version.
+
+### Generating a health dump for support
+
+To capture a diagnostic snapshot (configuration with sensitive data stripped, log extract, metrics, thread stacks):
+
+```scala
+health.dump()
+```
+
+To target a specific node or extend the timeout for large dumps:
+
+```scala
+remoteParticipant1.health.dump()
+health.dump(timeout = 2.minutes)
+```
+
+## Monitoring ACS commitments
+
+ACS commitments are cryptographic proofs that two participants agree on their shared ledger state. A participant that falls behind in sending commitments prevents its counter-participants from pruning their state.
+
+### Your own commitment metrics
+
+| Metric | Description |
+|--------|-------------|
+| `daml.participant.sync.commitments.compute` | Time spent computing commitments |
+| `daml.participant.sync.commitments.sequencing-time` | Time between period end and sequencer observing the commitment |
+| `daml.participant.sync.commitments.catchup-mode-enabled` | Number of times catch-up mode has been triggered |
+
+### Counter-participant commitment monitoring
+
+You can group counter-participants into three monitoring tiers:
+
+<CardGroup cols={3}>
+  <Card title="Default" icon="users">
+    All counter-participants not otherwise categorised. One aggregated metric shows the highest latency in the group.
+  </Card>
+  <Card title="Distinguished" icon="star">
+    Important business partners. Produces a separate aggregated metric. Useful for setting tighter alerting thresholds.
+  </Card>
+  <Card title="Individually monitored" icon="user">
+    Specific participants that each get their own labelled metric — useful for troubleshooting intermittent failures.
+  </Card>
+</CardGroup>
+
+The aggregated metrics are:
+
+| Metric | Description |
+|--------|-------------|
+| `daml.participant.sync.commitments.synchronizer.largest-counter-participant-latency` | Highest latency (ms) for default counter-participants above the threshold |
+| `daml.participant.sync.commitments.synchronizer.largest-distinguished-counter-participant-latency` | Highest latency (ms) for distinguished counter-participants above the threshold |
+| `daml.participant.sync.commitments.synchronizer.counter-participant-latency` | Per-participant latency for individually monitored participants |
+
+To promote a counter-participant to the distinguished group:
+
+```scala
+participant1.commitments.add_config_distinguished_slow_counter_participants(
+  Seq(participant4Id),
+  Seq(synchronizer2Id),
+)
+```
+
+To add a participant to individual monitoring:
+
+```scala
+participant1.commitments.add_participant_to_individual_metrics(
+  Seq(participant3.id),
+  Seq(synchronizerId),
+)
+```
+
+To apply a full monitoring configuration including thresholds:
+
+```scala
+val config = new SlowCounterParticipantSynchronizerConfig(
+  synchronizerIds = Seq(synchronizer1Id, synchronizer2Id),
+  distinguishedParticipants = Seq(participant3.id),
+  thresholdDistinguished = 15,
+  thresholdDefault = 15,
+  individuallyMonitored = Seq.empty,
+)
+participant1.commitments.set_config_for_slow_counter_participants(Seq(config))
+```
+
+## Detecting slow or stuck tasks
+
+To log warnings when async tasks take longer than expected:
+
+```hocon
+canton.monitoring.logging.log-slow-futures = yes
+```
+
+To enable deadlock detection (reports when the execution context is overloaded):
+
+```hocon
+canton.monitoring.deadlock-detection.enabled = yes
+```
+
+Both features are disabled by default to minimise overhead.

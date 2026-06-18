@@ -1,0 +1,306 @@
+---
+title: "The Canton Ledger Model"
+sidebarTitle: "Ledger Model"
+description: "Canton's UTXO-based ledger: contracts, stakeholder roles, transaction structure, views, offsets, and atomic composability."
+---
+
+Canton uses an **extended UTXO (eUTXO)** ledger model. Rather than maintaining mutable account balances, the ledger is a collection of discrete contract objects that are created and archived. This model is fundamental to how Canton achieves both privacy and composability.
+
+## Contracts as UTXOs
+
+In Canton, the ledger at any point in time is the set of currently **active contracts**. Each contract:
+
+- Is created by a transaction and assigned a unique contract ID
+- Exists in exactly one state: active or archived
+- Is immutable — it cannot be modified, only archived and replaced
+- Has a defined set of stakeholders who can see it
+
+```mermaid
+flowchart LR
+    subgraph T1[Transaction 1]
+        C1[Create Contract A]
+    end
+
+    subgraph T2[Transaction 2]
+        A1[Archive Contract A]
+        C2[Create Contract B]
+    end
+
+    subgraph T3[Transaction 3]
+        A2[Archive Contract B]
+        C3[Create Contract C]
+        C4[Create Contract D]
+    end
+
+    T1 --> T2 --> T3
+```
+
+### Why the UTXO model?
+
+| Property | UTXO model | Account model |
+|----------|------------|---------------|
+| **Parallelism** | High — independent contracts process in parallel | Low — account locks are needed |
+| **Privacy** | Natural — each contract has specific stakeholders | Hard — accounts aggregate data |
+| **Composability** | Built-in — contracts reference each other | Requires careful design |
+| **Double-spend prevention** | Structural — a contract can only be archived once | Requires sequence numbers |
+
+### Contract lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: Create
+    Active --> Archived: Exercise consuming choice
+
+    note right of Active
+        Visible to stakeholders;
+        choices can be exercised
+    end note
+
+    note right of Archived
+        No longer on the ledger;
+        exists in history only
+    end note
+```
+
+## Stakeholder roles
+
+Every contract has **stakeholders** — parties with specific relationships to it. Stakeholder roles determine both visibility and authorization.
+
+### Signatories
+
+Signatories are the primary authorities on a contract.
+
+- Must authorize contract creation
+- Always see the contract and all actions taken on it
+- May authorize archival (if they are also the controller of a consuming choice)
+- Defined in Daml with the `signatory` keyword
+
+```haskell
+template Token
+  with
+    issuer : Party
+    owner  : Party
+  where
+    signatory issuer, owner   -- both must consent; both always see the contract
+```
+
+**When to use:** When a party's agreement is essential to the contract's existence.
+
+### Observers
+
+Observers can see the contract but cannot act on it unilaterally.
+
+- See the contract and consuming choices exercised on it
+- Cannot archive or exercise choices (unless also declared as a controller)
+- Defined with the `observer` keyword
+
+```haskell
+template RegulatedSecurity
+  with
+    issuer    : Party
+    owner     : Party
+    regulator : Party
+  where
+    signatory issuer
+    observer owner, regulator  -- can see; cannot act unilaterally
+```
+
+**When to use:** When a party needs visibility for compliance, audit, or information purposes without being a decision-maker.
+
+### Controllers
+
+Controllers can exercise specific choices on a contract.
+
+- Can exercise the choices they are declared to control
+- See those choices and their consequences
+- Defined per-choice with the `controller` keyword
+
+```haskell
+    choice Transfer : ContractId Token
+      with newOwner : Party
+      controller owner    -- only owner can invoke this choice
+      do
+        create this with owner = newOwner
+```
+
+**When to use:** When a party should be able to trigger a specific action but does not need full signatory authority.
+
+### Role comparison
+
+| Role | Can create? | Can see? | Can exercise? | Can archive? |
+|------|-------------|----------|---------------|--------------|
+| **Signatory** | Must authorize | Always | If also controller | Must authorize consuming choices |
+| **Observer** | No | Always | If also controller | No |
+| **Controller** | No | Choice and consequences | Yes — their specific choices | Via consuming choice |
+
+## Transaction structure
+
+Transactions in Canton are trees of **actions**. Each action creates, exercises, or fetches contracts.
+
+### Action types
+
+- **Create** — adds a new contract to the ledger and returns its contract ID
+- **Exercise** — executes a choice on a contract (may archive it) and returns the choice result along with any sub-actions
+- **Fetch** — reads a contract without changing state, returning the contract data
+
+### Consuming vs. non-consuming choices
+
+A **consuming** choice (the default) archives the contract when exercised. Use these for state transitions and transfers.
+
+A **non-consuming** choice leaves the contract active. Use these for queries, notifications, and operations that should not change state.
+
+```haskell
+template Notification
+  with
+    sender   : Party
+    receiver : Party
+    message  : Text
+  where
+    signatory sender
+    observer receiver
+
+    -- Consuming: archives the notification after reading
+    choice Acknowledge : ()
+      controller receiver
+      do return ()
+
+    -- Non-consuming: receiver can query without changing state
+    nonconsuming choice Preview : Text
+      controller receiver
+      do return message
+```
+
+## Views
+
+Because Canton uses sub-transaction privacy, each stakeholder sees a **view** of the transaction — only the portions they are entitled to.
+
+```mermaid
+flowchart TB
+    subgraph Full[Full Transaction]
+        A[Alice pays Bob 100]
+        B[Bob pays Charlie 50]
+    end
+
+    Full --> VA[Alice's View]
+    Full --> VB[Bob's View]
+    Full --> VC[Charlie's View]
+
+    subgraph VA[Alice's View]
+        A1[Alice pays Bob 100]
+        A2[Hidden]
+    end
+
+    subgraph VB[Bob's View]
+        B1[Alice pays Bob 100]
+        B2[Bob pays Charlie 50]
+    end
+
+    subgraph VC[Charlie's View]
+        C1[Hidden]
+        C2[Bob pays Charlie 50]
+    end
+```
+
+### Visibility rules
+
+1. Signatories see the contract and all consuming and non-consuming choices exercised on it
+2. Observers see the contract and consuming choices
+3. Controllers see the choices they can exercise and their consequences
+
+## Contract keys
+
+<Note>
+  Contract keys are planned for Canton 3.5.
+</Note>
+
+Contracts can have **keys** — identifiers that allow lookup without knowing the contract ID. Every key has a **maintainer**, the party responsible for ensuring uniqueness.
+
+```haskell
+template BankAccount
+  with
+    bank      : Party
+    accountId : Text
+    owner     : Party
+  where
+    signatory bank
+    observer owner
+
+    key (bank, accountId) : (Party, Text)
+    maintainer key._1
+```
+
+<Warning>
+  Keys are global within a synchronizer. Design them carefully — key structures can reveal information about contract existence to parties who query for them.
+</Warning>
+
+## Ledger time
+
+Canton uses **ledger time** for contract operations. Time is:
+
+- Assigned by the synchronizer
+- Monotonically increasing per synchronizer
+- Used for time-based contract logic (e.g., expiry, maturity)
+
+```haskell
+template TimedOffer
+  with
+    seller  : Party
+    buyer   : Party
+    expiry  : Time
+  where
+    signatory seller
+
+    choice Accept : ()
+      controller buyer
+      do
+        now <- getTime
+        assertMsg "Offer has expired" (now <= expiry)
+        return ()
+```
+
+## Atomic composability
+
+The UTXO model enables **atomic composition** — multiple contracts can be affected in a single transaction, all-or-nothing:
+
+```haskell
+choice AtomicSwap : (ContractId Token, ContractId Token)
+  with
+    assetA : ContractId Token
+    assetB : ContractId Token
+    partyA : Party
+    partyB : Party
+  controller partyA, partyB
+  do
+    tokenA <- exercise assetA (Transfer partyB)
+    tokenB <- exercise assetB (Transfer partyA)
+    return (tokenA, tokenB)
+```
+
+The ledger enforces this atomicity — either the entire swap commits or none of it does.
+
+## Offsets
+
+The Ledger API exposes ledger state as a stream of transactions, each at a specific **offset**. Offsets:
+
+- Mark a position in the transaction stream
+- Are used for pagination and stream resumption
+- Allow you to query the active contract set as of a specific point in time
+
+When building applications that consume the Ledger API, always track your last-processed offset so you can resume from the correct position after a restart.
+
+## Related topics
+
+<CardGroup cols={2}>
+  <Card title="Privacy model" icon="lock" href="/overview/privacy-model">
+    How views enable sub-transaction privacy.
+  </Card>
+  <Card title="Trust model" icon="shield" href="/overview/trust-model">
+    Stakeholder roles and what they mean for trust.
+  </Card>
+  <Card title="Architecture" icon="diagram-project" href="/overview/architecture">
+    How validators store and process ledger state.
+  </Card>
+  <Card title="Core concepts" icon="book" href="/core-concepts">
+    Parties, validators, and synchronizers.
+  </Card>
+</CardGroup>

@@ -1,0 +1,189 @@
+---
+title: "Set Up Your Daml Development Environment"
+sidebarTitle: "Dev Environment"
+description: "Install the Daml SDK, configure VS Code, and load your first example project with dpm to start writing Canton smart contracts."
+---
+
+Daml is a smart contract language designed for building composable, privacy-first applications on Canton ledgers. Before you write your first template, you need the SDK installed and an editor configured to give you syntax highlighting, type checking, and inline script results. This page walks you through everything you need.
+
+## What you will install
+
+- **Daml SDK** — includes the Daml compiler (`damlc`), the `dpm` package manager, the local sandbox, and Daml Script runner
+- **VS Code Daml extension** — provides syntax highlighting, type checking, hover documentation, and an inline script result view
+
+## Install the Daml SDK
+
+<Tabs>
+  <Tab title="Via dpm (recommended)">
+    If you are working inside the CN Quickstart, the SDK is pinned and installed for you:
+
+    ```bash
+    cd quickstart
+    make install-daml-sdk
+    ```
+
+    This uses `dpm` to download the exact SDK version the project requires.
+  </Tab>
+  <Tab title="Manual installation">
+    Download and install the latest SDK directly:
+
+    ```bash
+    curl -sSL https://get.daml.com/ | sh
+    ```
+
+    Follow the prompts to add the SDK to your `PATH`. After installation, verify it works:
+
+    ```bash
+    daml version
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+The Daml SDK is several hundred megabytes. The first installation can take a few minutes depending on your connection speed.
+</Note>
+
+### Verify the installation
+
+```bash
+daml version
+dpm --version
+```
+
+Both commands should print a version string. If `dpm` is not found, make sure `~/.daml/bin` is on your `PATH`.
+
+## Install the VS Code extension
+
+Open VS Code, go to the Extensions panel, and search for **Daml**. Install the extension published by **Digital Asset Holdings LLC**.
+
+Alternatively, install it from the command line:
+
+```bash
+code --install-extension DigitalAssetHoldingsLLC.daml
+```
+
+<Tip>
+The VS Code extension is strongly recommended. It shows inline type errors, lets you click **Script results** to see the ledger state after running a Daml Script, and highlights authorization errors before you run any code.
+</Tip>
+
+## Understand the project structure
+
+A Daml project contains a `daml.yaml` configuration file and one or more `.daml` source files. Here is a minimal example:
+
+```yaml
+# daml.yaml
+sdk-version: 3.4.0
+name: my-first-contract
+source: daml
+version: 1.0.0
+dependencies:
+  - daml-prim
+  - daml-stdlib
+  - daml-script
+```
+
+- `sdk-version` — pins the Daml compiler version for reproducible builds
+- `source` — the directory containing your `.daml` files
+- `dependencies` — always include `daml-prim` and `daml-stdlib`; add `daml-script` when you write tests
+
+Each `.daml` file is a **module**. Modules are namespaced using dot notation that mirrors the file path. For example, `daml/Intro/Asset.daml` becomes the module `Intro.Asset`.
+
+## Load example code with dpm
+
+Each section of the Daml documentation has a companion project template you can load with `dpm`. This gives you working, compilable code to read and modify alongside the docs.
+
+```bash
+# Load the contract templates example
+dpm new intro-contracts --template daml-intro-contracts
+
+# Load the choices example
+dpm new intro-choices --template daml-intro-choices
+
+# Load the authorization example
+dpm new intro-parties --template daml-intro-parties
+
+# Load the composition and design patterns example
+dpm new intro-compose --template daml-intro-compose
+
+# Load the testing example
+dpm new intro-test --template daml-intro-test
+```
+
+Each command creates a new directory with a complete, self-contained Daml project.
+
+## Compile and test a project
+
+From inside any project directory:
+
+```bash
+# Compile the project and produce a .dar file
+dpm build
+
+# Run all Daml Script tests
+dpm test
+```
+
+A successful build creates a `.dar` file in `.daml/dist/`. A DAR file is Daml's equivalent of a JAR in Java — it is the artifact you upload to a ledger to deploy your contract model.
+
+## Run a script in VS Code
+
+When you open a `.daml` file in VS Code, the extension compiles it in the background. Any file that contains a `script` block shows a **Script results** lens above the script name. Click it to open a side panel showing:
+
+- **Table view** — the active contracts on the ledger at the end of the script, organized by template, with one row per contract and one column per field
+- **Transaction view** — every transaction and sub-transaction the script executed, with party visibility annotations
+
+Use the table view to verify that the right contracts exist with the right data. Use the transaction view to trace authorization through multi-party workflows.
+
+## Multi-package projects
+
+For larger applications, it is good practice to separate your contract model from your test scripts. A multi-package project uses a `multi-package.yaml` file to coordinate builds across several `daml.yaml` sub-packages:
+
+```yaml
+# multi-package.yaml
+packages:
+  - ./asset
+  - ./asset-tests
+  - ./multi-trade
+  - ./multi-trade-tests
+```
+
+Build all packages in the correct dependency order with:
+
+```bash
+dpm build --all
+```
+
+Or build a single package and let `dpm` resolve and build its dependencies automatically:
+
+```bash
+cd multi-trade-tests
+dpm build
+```
+
+<Note>
+Keep your contract templates in a package that has no `daml-script` dependency. Test scripts go in a separate package that depends on the contract package. This ensures you never accidentally include test utilities in a production `.dar`.
+</Note>
+
+## Start a local sandbox
+
+For integration testing without a full Canton Network, `dpm` can start an in-memory Canton sandbox:
+
+```bash
+dpm sandbox
+```
+
+The sandbox starts a local participant node on `localhost:6865` (gRPC) and `localhost:7575` (JSON API). You can submit commands to it from codegen-generated Java or TypeScript clients, or using `curl` against the JSON API.
+
+## Next steps
+
+<CardGroup cols={2}>
+
+<Card title="Language Fundamentals" icon="code" href="/appdev/daml/language-fundamentals">
+  Learn Daml's type system, functions, pattern matching, and control flow.
+</Card>
+
+<Card title="Contract Templates" icon="file-contract" href="/appdev/daml/contract-templates">
+  Write your first Daml template and create contracts on a local ledger.
+</Card>
+
+</CardGroup>

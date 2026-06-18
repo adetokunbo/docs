@@ -1,0 +1,218 @@
+---
+title: "Java Language Bindings for the Canton Ledger API"
+sidebarTitle: "Java"
+description: "Generate type-safe Java classes from your Daml contracts with dpm codegen-java and use them with the gRPC Ledger API in JVM-based backends."
+---
+
+The Java bindings produce type-safe classes from your compiled Daml packages. These classes let you create contracts, exercise choices, and process ledger events in Java without manually constructing gRPC messages or JSON payloads. The code generator is installed as part of the Daml SDK and invoked via `dpm codegen-java`.
+
+## Code Generation
+
+Generate Java bindings from a compiled DAR file:
+
+```bash
+dpm codegen-java .daml/dist/my-project-0.0.1.dar=com.example.myproject \
+  --output-directory backend/src/main/generated
+```
+
+This produces Java source files organized by Daml module. Each Daml template becomes a Java class, and each choice becomes a nested class with typed fields.
+
+To configure code generation in your `daml.yaml` instead of on the command line:
+
+```yaml
+sdk-version: 3.4.11
+name: my-project
+source: daml
+version: 0.0.1
+dependencies:
+  - daml-prim
+  - daml-stdlib
+codegen:
+  java:
+    package-prefix: com.example.myproject
+    output-directory: backend/src/main/generated
+    verbosity: 2
+```
+
+Then run:
+
+```bash
+dpm codegen-java
+```
+
+## Generated Class Structure
+
+For a Daml template like:
+
+```haskell
+module Licensing.License where
+
+template License
+  with
+    provider : Party
+    user     : Party
+    description : Text
+    expiresAt   : Time
+  where
+    signatory provider
+    observer user
+
+    choice Renew : ContractId License
+      with newExpiry : Time
+      controller provider
+      do create this with expiresAt = newExpiry
+```
+
+The code generator produces:
+
+- **`License` class** — Represents the template payload with fields `provider`, `user`, `description`, and `expiresAt`
+- **`License.ContractId` class** — A typed contract identifier for `License` instances
+- **`License.Contract` class** — Combines a `ContractId` and a `License` payload; use `Contract.fromCreatedEvent()` to deserialize ledger events
+- **`License.Renew` class** — Represents the `Renew` choice argument with a `newExpiry` field
+- **Serialization methods** — `toValue()` and `fromValue()` for converting between Java objects and the Ledger API value representation
+
+## Type Mapping
+
+Daml built-in types map to Java types as follows:
+
+| Daml type | Java type |
+|---|---|
+| `Int` | `java.lang.Long` |
+| `Numeric` | `java.math.BigDecimal` |
+| `Text` | `java.lang.String` |
+| `Bool` | `java.util.Boolean` |
+| `Party` | `java.lang.String` |
+| `Date` | `java.time.LocalDate` |
+| `Time` | `java.time.Instant` |
+| `List` / `[]` | `java.util.List` |
+| `TextMap` | `java.util.Map<String, ?>` |
+| `Optional` | `java.util.Optional` |
+| `ContractId X` | `X.ContractId` |
+
+<Note>
+If any Daml identifier (field name, module name, constructor) matches a Java reserved keyword, the codegen appends a `$` suffix to avoid compilation errors. For example, a field named `import` becomes `import$` in Java.
+</Note>
+
+## gRPC Client Setup
+
+The generated classes work with the gRPC Ledger API Java client. Connect to a validator's Ledger API endpoint (default port `5001`, or `6865` on the Sandbox):
+
+```java
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+
+ManagedChannel channel = ManagedChannelBuilder
+    .forAddress("localhost", 6865)
+    .usePlaintext()  // Use TLS in production
+    .build();
+```
+
+### Submitting Commands
+
+Create a contract using the generated class and submit it through the `CommandService`:
+
+```java
+License license = new License(
+    providerParty,
+    userParty,
+    "Premium License",
+    Instant.parse("2025-12-31T00:00:00Z")
+);
+
+// Build and submit a CreateCommand via the CommandService gRPC stub
+```
+
+Exercise a choice using the `ContractId`:
+
+```java
+License.Renew renewArg = new License.Renew(
+    Instant.parse("2026-12-31T00:00:00Z")
+);
+
+// Build an ExerciseCommand with licenseContractId and renewArg
+```
+
+### Processing Events
+
+When reading transaction events from the Ledger API stream, use `Contract.fromCreatedEvent()` to deserialize contract payloads:
+
+```java
+import com.daml.ledger.api.v2.EventOuterClass.CreatedEvent;
+
+CreatedEvent event = ...; // from the transaction stream
+License.Contract contract = License.Contract.fromCreatedEvent(event);
+
+System.out.println("Provider: " + contract.data.provider);
+System.out.println("Expires: " + contract.data.expiresAt);
+```
+
+## Build Configuration
+
+### Gradle
+
+Add the generated source directory to your Gradle build:
+
+```kotlin
+sourceSets {
+    main {
+        java {
+            srcDir("backend/src/main/generated")
+        }
+    }
+}
+```
+
+### Maven
+
+Add the generated directory as a source folder in your `pom.xml`:
+
+```xml
+<build>
+  <plugins>
+    <plugin>
+      <groupId>org.codehaus.mojo</groupId>
+      <artifactId>build-helper-maven-plugin</artifactId>
+      <executions>
+        <execution>
+          <id>add-source</id>
+          <phase>generate-sources</phase>
+          <goals><goal>add-source</goal></goals>
+          <configuration>
+            <sources>
+              <source>backend/src/main/generated</source>
+            </sources>
+          </configuration>
+        </execution>
+      </executions>
+    </plugin>
+  </plugins>
+</build>
+```
+
+You also need the Daml Java bindings library as a runtime dependency. Check the [Daml SDK GitHub releases](https://github.com/digital-asset/daml/releases) for the current Maven coordinates and version.
+
+## Viewing All Options
+
+To see all available flags for the Java code generator:
+
+```bash
+dpm codegen-java --help
+```
+
+Key flags:
+
+```
+<DAR-file[=package-prefix]>...
+                         DAR file to use as input with an optional package prefix
+-o, --output-directory  Output directory for the generated sources
+-d, --decoderClass      Fully qualified class name of the optional Decoder utility
+-V, --verbosity         Verbosity 0 (errors only) to 4 (all messages); defaults to 0
+-r, --root              Regex for template names to generate; defaults to .*
+```
+
+## Related Pages
+
+- [dpm CLI reference](/sdks/cli/dpm) — Full `dpm codegen-java` options
+- [JavaScript / TypeScript bindings](/sdks/bindings/javascript) — Alternative bindings for Node.js and browser
+- [Ledger API](/sdks/api/ledger-api) — The underlying gRPC API these classes connect to
+- [Backend development module](/appdev/building/backend-dev) — Patterns for building Canton backends in Java

@@ -1,0 +1,207 @@
+---
+title: "Global Synchronizer Developer Guide"
+sidebarTitle: "Global Synchronizer"
+description: "The public Canton Network backbone: how the Global Synchronizer works, network environments, Super Validators, and how to connect."
+---
+
+The Global Synchronizer is the public infrastructure backbone of Canton Network — a decentralized synchronizer operated by a set of Super Validators and governed by the Canton Foundation under the Linux Foundation. If you are building or deploying a Canton application for production, you will connect to the Global Synchronizer.
+
+## What the Global Synchronizer is
+
+The Global Synchronizer is a synchronizer instance (a BFT configuration of multiple sequencer and mediator nodes) operated by several independent institutions. No single entity controls it.
+
+```mermaid
+flowchart TB
+    subgraph GS[Global Synchronizer]
+        subgraph DSO[Super Validators DSO]
+            SV1[SV: Institution A]
+            SV2[SV: Institution B]
+            SV3[SV: Institution C]
+            SVN[SV: Institution N]
+        end
+
+        SEQ[Sequencer — Distributed]
+        MED[Mediator — Distributed]
+
+        SV1 --> SEQ
+        SV2 --> SEQ
+        SV3 --> SEQ
+        SVN --> SEQ
+        SEQ <--> MED
+    end
+
+    V1[Validator A] <--> SEQ
+    V2[Validator B] <--> SEQ
+    V3[Validator C] <--> SEQ
+```
+
+A few important clarifications:
+
+- The Global Synchronizer is **not** a separate blockchain — it is one synchronizer domain within the Canton protocol
+- Validators store their own state — the Global Synchronizer does **not** store transaction content
+- Private synchronizers can also exist alongside it — the Global Synchronizer is **not** required for all Canton applications
+
+## Network environments
+
+Canton Network operates four environments, one for each stage of the development lifecycle:
+
+| Environment | Purpose | CC type |
+|-------------|---------|---------|
+| **LocalNet** | Local development | Test (no value) |
+| **DevNet** | Integration testing | Test (faucet) |
+| **TestNet** | Staging and validation | Test (faucet) |
+| **MainNet** | Production | Real value |
+
+```mermaid
+flowchart LR
+    LOCAL[LocalNet<br>Development]
+    DEV[DevNet<br>Integration]
+    TEST[TestNet<br>Staging]
+    MAIN[MainNet<br>Production]
+
+    LOCAL --> DEV --> TEST --> MAIN
+```
+
+### LocalNet
+
+LocalNet simulates a complete Canton environment on your local machine. No external network, no VPN, and no real Canton Coin is required.
+
+**When to use:** Writing and testing Daml contracts; initial application development; learning Canton.
+
+**Access:** Anyone with the Daml SDK installed. Run `daml sandbox` to start.
+
+**Limitations:** Single machine; does not replicate real network behavior such as latency or multi-validator coordination.
+
+### DevNet
+
+DevNet provides real Global Synchronizer infrastructure for integration testing.
+
+**When to use:** Testing multi-validator workflows; validating your network integration; pre-production testing.
+
+**Access process:**
+1. Contact a Super Validator sponsor
+2. Receive VPN credentials
+3. Configure your validator to connect
+4. Tap the faucet for test Canton Coin
+
+**Canton Coin:** Test tokens available via faucet; no real economic value.
+
+### TestNet
+
+TestNet is the staging environment for final validation before production.
+
+**When to use:** Final integration testing; performance validation; user acceptance testing; practicing network and application upgrades.
+
+**Access:** Application process through Canton Network.
+
+**Canton Coin:** Test tokens from faucet; no real value.
+
+### MainNet
+
+MainNet is the production environment with real economic value.
+
+**When to use:** Production deployments; live applications; real transactions.
+
+**Access:** Complete onboarding process including sponsorship and operational readiness review.
+
+<Note>
+  DevNet, TestNet, and MainNet all run on infrastructure operated by the same Super Validators. The differences are in access requirements and whether Canton Coin carries real economic value.
+</Note>
+
+## Super Validators
+
+Super Validators (SVs) are the institutions that operate the Global Synchronizer infrastructure.
+
+### What they do
+
+| Responsibility | Description |
+|----------------|-------------|
+| **Infrastructure operation** | Run sequencer and mediator nodes |
+| **Governance participation** | Vote on network parameters and upgrades |
+| **Validator sponsorship** | Sponsor new validators joining the network |
+| **Rewards distribution** | Receive and distribute infrastructure rewards |
+
+### The Decentralized Synchronizer Operator (DSO)
+
+The collective of Super Validators operating nodes together forms the DSO. The DSO:
+
+- Operates the synchronizer infrastructure
+- Makes governance decisions
+- Manages the Splice applications
+- Onboards new participants
+
+## Connecting as a validator
+
+To participate in the Global Synchronizer as a validator, you have two options:
+
+| Approach | Description | Effort | Control |
+|----------|-------------|--------|---------|
+| **Node-as-a-service** | Use a provider to host your validator | Least | Medium |
+| **Self-hosted** | Run your own validator infrastructure | Most | Full |
+
+### Requirements
+
+1. **Obtain sponsorship** — a Super Validator must sponsor your onboarding
+2. **Deploy infrastructure** — set up validator nodes with required specifications
+3. **Connect to synchronizer** — configure network connectivity
+4. **Stay current** — the network upgrades frequently; validators must keep pace
+
+### Sponsorship process
+
+1. Contact a Super Validator (the current list is at [canton.foundation](https://canton.foundation))
+2. Describe your use case and organization
+3. Complete any required agreements
+4. Receive sponsorship and access credentials
+
+<Tip>
+  For application developers, the simpler path is often using an existing validator-as-a-service rather than self-hosting. This gives you network access without the operational overhead.
+</Tip>
+
+## Splice applications
+
+**Splice** is the open-source project (under Hyperledger Labs) that provides the economic and governance infrastructure for decentralized Canton synchronizers. The Global Synchronizer runs on Splice.
+
+| Component | Purpose |
+|-----------|---------|
+| **Canton Coin** | Native token implementation |
+| **Validator App** | Validator node management |
+| **Wallet** | User wallet for CC |
+| **Scan** | Network explorer |
+| **Governance** | Voting and proposal management |
+
+Splice also defines the [CN Token Standard (CIP-0056)](https://github.com/global-synchronizer-foundation/cips/blob/main/cip-0056/cip-0056.md) — the standard interfaces for creating interoperable tokens on Canton Network.
+
+## Upgrade cadence
+
+The Global Synchronizer currently upgrades frequently. As a validator or application developer, plan for:
+
+| Frequency | Type | Impact |
+|-----------|------|--------|
+| **Weekly–Monthly** | Minor updates | Minimal; usually backward compatible |
+| **Quarterly** | Feature releases | May require application updates |
+| **As needed** | Security patches | Critical; rapid deployment required |
+
+### Staying current
+
+- Subscribe to Canton Network announcements
+- Validate compatibility on DevNet or TestNet before MainNet upgrades
+- Schedule maintenance windows for updates
+- Maintain rollback procedures
+- Join the community Slack channels for early notification
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Canton Coin" icon="coins" href="/overview/canton-coin">
+    Understand the native token and how to pay for transactions.
+  </Card>
+  <Card title="Governance" icon="scale-balanced" href="/overview/governance">
+    How the Canton Foundation and CIPs govern the network.
+  </Card>
+  <Card title="Glossary" icon="book" href="/overview/glossary">
+    Terminology reference for Global Synchronizer concepts.
+  </Card>
+  <Card title="Support" icon="headset" href="/overview/support">
+    Get help from the community and support channels.
+  </Card>
+</CardGroup>

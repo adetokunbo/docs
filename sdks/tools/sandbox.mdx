@@ -1,0 +1,228 @@
+---
+title: "Canton Sandbox: Single-Node Local Testing Environment"
+sidebarTitle: "Sandbox"
+description: "Run Canton Sandbox with dpm sandbox for fast, single-participant local testing of Daml contracts and Ledger API client integrations without Docker."
+---
+
+The Sandbox is a single-participant Canton node that runs on your local machine. Start it with `dpm sandbox` for rapid development cycles — no Docker required, no network configuration, and no persistent state between runs. It supports the same gRPC and JSON Ledger API interfaces as production validators, so your application code works the same way in both environments.
+
+## Starting the Sandbox
+
+```bash
+dpm sandbox
+```
+
+Output when the Sandbox is ready:
+
+```
+Starting Canton sandbox.
+Listening at port 6865
+Canton sandbox is ready.
+```
+
+The Ledger API (gRPC) becomes available at `localhost:6865`. The process runs in the foreground — press `Ctrl+C` to stop it. Since the Sandbox uses in-memory storage, all ledger data is lost on shutdown.
+
+<Note>
+Make sure you have run `dpm install package` first so the SDK version pinned in your `daml.yaml` is available.
+</Note>
+
+## What the Sandbox Provides
+
+- A single Canton participant node
+- **Ledger API (gRPC)** at `localhost:6865` for command submission and transaction streaming
+- **JSON API** on a configurable port (pass `--json-api-port 7575` to enable)
+- **Admin API** at `localhost:6866` for party allocation and DAR uploads
+- In-memory storage — clean ledger on every start
+
+The Sandbox does not include a synchronizer, wallet services, or Canton Coin. For those, use [LocalNet](/sdks/tools/localnet).
+
+## Common Workflows
+
+### Start with a DAR Pre-loaded
+
+Upload a compiled DAR automatically on startup:
+
+```bash
+dpm sandbox --dar .daml/dist/my-project-0.0.1.dar
+```
+
+### Enable the JSON API
+
+```bash
+dpm sandbox --json-api-port 7575
+```
+
+The JSON API is then available at `http://localhost:7575`.
+
+### Override the Ledger API Port
+
+```bash
+dpm sandbox --port 9865
+```
+
+### Use a Custom Canton Config
+
+Provide additional configuration on top of the Sandbox defaults:
+
+```bash
+dpm sandbox --config auth.conf
+```
+
+Or set individual config keys directly:
+
+```bash
+dpm sandbox -C canton.participants.sandbox.ledger-api.port=9999
+```
+
+### Run with the Declarative API
+
+Use the Declarative API to automatically upload DARs and create parties when the Sandbox starts:
+
+```hocon
+# sandbox-init.conf
+canton.parameters.enable-alpha-state-via-config = yes
+canton.parameters.state-refresh-interval = 5s
+
+canton.participants.sandbox.alpha-dynamic.dars = [
+  { location = "./my-contracts-0.0.1.dar" }
+]
+```
+
+```bash
+dpm sandbox --config sandbox-init.conf
+```
+
+## Party Allocation
+
+Allocate test parties using the Canton Console or the JSON API:
+
+<Tabs>
+  <Tab title="Canton Console">
+    Connect a console in a second terminal:
+
+    ```bash
+    dpm canton-console
+    ```
+
+    Then allocate parties:
+
+    ```scala
+    val alice = sandbox.parties.allocate("Alice")
+    val bob   = sandbox.parties.allocate("Bob")
+    println(s"Alice: ${alice.party}")
+    ```
+  </Tab>
+  <Tab title="JSON API">
+    ```bash
+    curl -X POST http://localhost:7575/v2/parties \
+      -H "Content-Type: application/json" \
+      -d '{ "partyIdHint": "Alice", "displayName": "Alice" }'
+    ```
+  </Tab>
+</Tabs>
+
+## Connecting a Backend
+
+Point your backend at the Sandbox Ledger API. For Java:
+
+```java
+ManagedChannel channel = ManagedChannelBuilder
+    .forAddress("localhost", 6865)
+    .usePlaintext()
+    .build();
+```
+
+For the JSON API (after enabling with `--json-api-port 7575`):
+
+```typescript
+const baseUrl = 'http://localhost:7575'
+const response = await fetch(`${baseUrl}/v2/commands/submit-and-wait`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ /* command payload */ }),
+})
+```
+
+## Authorization
+
+By default, the Sandbox accepts all valid Ledger API requests without authorization. To test with JWT-based authorization, create a config file and provide it at startup:
+
+```hocon
+# auth.conf
+canton.participants.sandbox.ledger-api.auth-services = [{
+  type = jwt-rs-256-crt
+  certificate = ./tls/sandbox.crt
+}]
+```
+
+```bash
+dpm sandbox --config auth.conf
+```
+
+Generate a test RSA key pair:
+
+```bash
+openssl req -nodes -new -x509 -keyout sandbox.key -out sandbox.crt
+```
+
+## Troubleshooting
+
+### Failed to Bind to Address
+
+The Sandbox reserves these ports by default:
+
+| Port | Service |
+|---|---|
+| `6865` | Ledger API (gRPC) |
+| `6866` | Admin API |
+| `6867` | Sequencer public API |
+| `6868` | Sequencer admin API |
+| `6869` | Mediator admin API |
+
+If a port is already in use, the Sandbox prints:
+
+```
+Failed to bind to address /127.0.0.1:<port>
+```
+
+Override the conflicting port:
+
+```bash
+dpm sandbox --port 7865          # Override Ledger API port
+dpm sandbox --admin-api-port 7866
+```
+
+On Linux, find which process is using a port:
+
+```bash
+lsof -n -i :6865
+```
+
+### SDK Not Installed
+
+If you see:
+
+```
+SDK not installed. Cannot run command without SDK.
+```
+
+Run `dpm install package` from within your project directory to install the SDK version specified in `daml.yaml`.
+
+## Sandbox vs Daml Script vs LocalNet
+
+| Need | Best tool |
+|---|---|
+| Test contract authorization rules | Daml Script (`dpm test`) |
+| Test multi-party logic quickly | Daml Script (`dpm test`) |
+| Test Ledger API integration (codegen, serialization) | Sandbox |
+| Test JSON API requests from a frontend | Sandbox with `--json-api-port` |
+| Test multiple validators | LocalNet |
+| Test Canton Coin transfers | LocalNet |
+| Test Splice API (Scan, Validator) | LocalNet |
+
+## Related Pages
+
+- [dpm CLI reference](/sdks/cli/dpm) — Full `dpm sandbox` options
+- [LocalNet](/sdks/tools/localnet) — Full multi-validator environment for integration testing
+- [Daml Script](/sdks/cli/daml-script) — In-process testing without a running node
+- [Canton Console](/sdks/cli/canton-console) — Connect a console to the running Sandbox

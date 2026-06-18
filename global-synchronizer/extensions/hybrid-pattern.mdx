@@ -1,0 +1,152 @@
+---
+title: "Hybrid Synchronizer Pattern: Private and Global"
+sidebarTitle: "Hybrid Pattern"
+description: "Combine private and Global Synchronizers in a single deployment to optimize cost, privacy, and performance across different workflow stages."
+---
+
+The hybrid synchronizer pattern connects your validators to both a private synchronizer and the Global Synchronizer simultaneously. High-volume or confidential workflow stages run on the private synchronizer where you control capacity and incur no traffic fees, while settlement, Canton Coin operations, and cross-party interactions happen on the Global Synchronizer. Canton handles the coordination between the two automatically.
+
+## When a hybrid setup makes sense
+
+Running on the Global Synchronizer alone is the simplest approach and works well for most use cases. A hybrid deployment is worth the additional operational overhead when you have one or more of the following requirements:
+
+<CardGroup cols={2}>
+  <Card title="High-Volume Bilateral Flows" icon="arrows-left-right">
+    Frequent transactions between a small set of counterparties — such as trade confirmations or settlement netting — consume unnecessary traffic on the Global Synchronizer. Move those flows to a private synchronizer and only use the Global Synchronizer for final settlement.
+  </Card>
+  <Card title="Confidential Processing" icon="shield-halved">
+    Intermediate computation steps that must stay on infrastructure you control, with only the final result published to the Global Synchronizer where other network participants can observe it.
+  </Card>
+  <Card title="Latency-Sensitive Operations" icon="bolt">
+    Workflows where you need lower latency than the Global Synchronizer provides. A private synchronizer with fewer nodes and a shorter confirmation path can reduce round-trip time significantly.
+  </Card>
+  <Card title="Cost Optimization" icon="circle-dollar-to-slot">
+    Traffic on a private synchronizer does not consume Canton Coin. By keeping high-frequency interactions on a private synchronizer and routing only settlement traffic through the Global Synchronizer, you reduce your traffic spend per business transaction.
+  </Card>
+</CardGroup>
+
+## Architecture overview
+
+In a hybrid deployment, each validator maintains independent connections to both synchronizers. Contracts are assigned to the synchronizer that best fits their current lifecycle stage, and you move them between synchronizers using Canton's reassignment protocol as the workflow progresses.
+
+```
+┌─────────────────────────────────────────────────────┐
+│                Private Synchronizer                  │
+│   Sequencer ◄──────────────────────► Mediator        │
+└──────────────┬─────────────────┬───────────────────┘
+               │                 │
+          Validator A        Validator B
+               │                 │
+┌──────────────┴─────────────────┴───────────────────┐
+│                Global Synchronizer                   │
+│   Sequencer nodes ◄──────────► Mediator nodes        │
+└─────────────────────────────────────────────────────┘
+```
+
+Both validators can transact on either synchronizer. Contracts created on the private synchronizer can be reassigned to the Global Synchronizer (and vice versa) using Canton's two-phase unassignment/reassignment protocol.
+
+## Contract assignment strategies
+
+You control which synchronizer a contract lives on when you create it, and you can move it at any point in its lifecycle.
+
+### Create on private, settle on public
+
+This is the most common pattern for trading and settlement workflows:
+
+<Steps>
+  <Step title="Create and negotiate on the private synchronizer">
+    Two parties create and update the trade contract on the private synchronizer. Transaction volume can be high and latency is low because the infrastructure is dedicated.
+  </Step>
+  <Step title="Reassign to the Global Synchronizer for settlement">
+    When the trade reaches settlement, the submitting party reassigns the contract to the Global Synchronizer. The contract is briefly unavailable during the handoff.
+  </Step>
+  <Step title="Settle on the Global Synchronizer">
+    Settlement executes on the Global Synchronizer, where it can interact with Canton Coin and contracts held by participants who are not connected to your private synchronizer.
+  </Step>
+</Steps>
+
+### Create on public, process on private
+
+This pattern works when discovery must be network-wide but processing should be private:
+
+<Steps>
+  <Step title="Create on the Global Synchronizer for discoverability">
+    A contract is created on the Global Synchronizer so any network participant can discover it and agree to engage.
+  </Step>
+  <Step title="Reassign to the private synchronizer for processing">
+    Once two parties agree to work together, they reassign the contract to a shared private synchronizer for intensive or confidential processing.
+  </Step>
+  <Step title="Publish the result back to the Global Synchronizer">
+    The final outcome is reassigned back to the Global Synchronizer for settlement, audit, or further interaction with the broader network.
+  </Step>
+</Steps>
+
+## Cross-synchronizer reassignment
+
+Moving a contract between synchronizers uses Canton's two-phase reassignment protocol. The submitting validator must be connected to both the source synchronizer and the target synchronizer.
+
+```
+Validator ──► Private Synchronizer: Unassign contract
+            ◄── Private Synchronizer: Confirm unassignment
+
+Validator ──► Global Synchronizer: Reassign contract
+            ◄── Global Synchronizer: Confirm reassignment
+
+Contract is now on the Global Synchronizer
+```
+
+<Warning>
+  The contract cannot be exercised in transactions during the brief interval between unassignment and reassignment. Design your workflows to minimize the impact of this unavailability window — for example, avoid initiating reassignment while a time-sensitive workflow step is in flight.
+</Warning>
+
+## Configuration
+
+Your Global Synchronizer connection is set up during validator onboarding. To add a private synchronizer connection via Canton Console:
+
+```scala
+// Connect to the private synchronizer
+participant.synchronizers.connect(
+  synchronizerAlias = "private-sync",
+  sequencerUrl = "https://sequencer.private-sync.example.com"
+)
+
+// Verify both synchronizers are connected
+participant.synchronizers.list_connected()
+// Expected output lists both "global-synchronizer" and "private-sync"
+```
+
+If you deploy with Helm, declare the additional connection in your validator values file so it is established automatically on startup:
+
+```yaml
+participant:
+  additionalSynchronizerConnections:
+    - alias: "private-sync"
+      sequencerConnection: "https://sequencer.private-sync.example.com"
+```
+
+## Operational considerations
+
+Before adopting a hybrid deployment, review these trade-offs:
+
+| Consideration | Detail |
+|---|---|
+| **Traffic costs** | Transactions on the private synchronizer incur no Canton Coin traffic fees. Only transactions on the Global Synchronizer are charged. |
+| **Validator overlap** | Every party involved in a contract must have their validator connected to the synchronizer where that contract is assigned. Verify the topology before reassigning contracts. |
+| **Ordering guarantees** | Each synchronizer provides its own total ordering. Cross-synchronizer transactions are coordinated by the Canton protocol but are slower than same-synchronizer transactions. |
+| **Operational overhead** | Running a private synchronizer means operating sequencer and mediator infrastructure in addition to your validator. Factor in maintenance, monitoring, and upgrade coordination. |
+| **Priority routing** | When a validator is connected to multiple synchronizers, the Canton routing logic selects the synchronizer with the highest configured priority for new transactions. Set priorities explicitly to get predictable routing behavior. |
+
+<Tip>
+  Start with the Global Synchronizer only and introduce a private synchronizer once you have identified specific flows that justify the additional infrastructure. It is easier to add a hybrid connection later than to design for it prematurely.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Linking Validators" icon="link" href="/global-synchronizer/extensions/linking-validators">
+    Step-by-step instructions for connecting a validator to multiple synchronizers and managing the connections.
+  </Card>
+  <Card title="Private Synchronizers" icon="lock" href="/global-synchronizer/extensions/private-synchronizers">
+    Understand the deployment models for private synchronizers and when each is appropriate.
+  </Card>
+</CardGroup>

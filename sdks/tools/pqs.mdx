@@ -1,0 +1,226 @@
+---
+title: "Participant Query Store (PQS): SQL Queries on Ledger Data"
+sidebarTitle: "PQS"
+description: "Use the Participant Query Store to project Canton ledger contract data into PostgreSQL and query active contracts and history with standard SQL."
+---
+
+PQS (Participant Query Store) subscribes to a validator's transaction stream and projects contract data into a PostgreSQL database. Your backend queries this database with standard SQL — enabling filtered queries, aggregations, joins, and full-text search that would be impractical through the Ledger API alone. PQS runs as a sidecar service alongside a validator and stays synchronized with the ledger in near real time.
+
+## How PQS Works
+
+PQS connects to the validator's Ledger API, subscribes to the transaction stream, and writes contract data into PostgreSQL as transactions are committed. The result is a SQL database that mirrors the current ledger state:
+
+```mermaid
+flowchart LR
+    Validator["Canton Validator"] -->|"Transaction Stream (gRPC)"| PQS["PQS Service"]
+    PQS -->|"Writes"| PG[("PostgreSQL")]
+    Backend["Your Backend"] -->|"SQL queries"| PG
+```
+
+PQS creates and archives rows in the database as contracts are created and archived on the ledger. Your SQL queries always reflect current ledger state, with a small propagation delay typically measured in milliseconds.
+
+## When to Use PQS
+
+PQS is the right choice when you need:
+
+- **Filtered queries across many contracts** — "All licenses expiring this month" or "all assets with value > 1000"
+- **Aggregations and reporting** — Sums, counts, averages across contract data
+- **Complex joins** — Combining data from multiple template types in a single query
+- **Full-text search** — Searching contract fields by keyword
+- **A read path that does not load the Ledger API** — SQL queries hit PostgreSQL directly, not the participant node
+
+For simple lookups by contract ID, the Ledger API's ACS query works fine without PQS.
+
+## Installation
+
+PQS is available as a Docker image and as a JAR file via `dpm`:
+
+| Source | Location |
+|---|---|
+| Docker Registry | `europe-docker.pkg.dev/da-images/public/docker/participant-query-store:<version-tag>` |
+| Browse UI | [Google Artifact Registry](https://console.cloud.google.com/artifacts/docker/da-images/europe/public/docker%2Fparticipant-query-store) |
+
+Install the JAR via dpm:
+
+```bash
+# Install the SDK version that includes PQS
+dpm install 3.4.11
+
+# Find the scribe.jar path
+dpm resolve | grep scribe
+```
+
+Run PQS as a Docker container:
+
+```bash
+docker run -it \
+  europe-docker.pkg.dev/da-images/public/docker/participant-query-store:3.4.11 \
+  --version
+```
+
+### Compatibility
+
+| Dependency | Supported versions |
+|---|---|
+| Canton Participant Node | 3.4.x |
+| Java Runtime (Temurin) | 17, 21 |
+| PostgreSQL | 13, 14, 15, 16, 17, 18 |
+
+## Setup
+
+### In LocalNet
+
+The cn-quickstart LocalNet configuration includes PQS instances pre-configured for each validator. When you run `make start`, PQS starts automatically and begins projecting data from all three validators. No additional setup is needed.
+
+### Standalone Setup
+
+<Steps>
+  <Step title="Provision a PostgreSQL database">
+    Create a PostgreSQL database (version 14 or later recommended). PQS will create its own schema on first startup.
+  </Step>
+  <Step title="Configure PQS">
+    Set the following required parameters:
+
+    ```bash
+    java -jar scribe.jar \
+      --pipeline-ledger-host localhost \
+      --pipeline-ledger-port 5001 \
+      --pipeline-party "Alice::122012ab..." \
+      --pipeline-datasource TransactionStream \
+      --pipeline-ledger-start Genesis \
+      --target-postgres-host localhost \
+      --target-postgres-port 5432 \
+      --target-postgres-username pqs \
+      --target-postgres-password secret \
+      --target-postgres-database pqs_db
+    ```
+  </Step>
+  <Step title="Start PQS">
+    PQS downloads template definitions from the validator to build its schema, then begins ingesting transactions. Monitor logs for successful connection and ingestion messages.
+  </Step>
+</Steps>
+
+Key configuration choices:
+
+- **`--pipeline-datasource`** — Use `TransactionStream` (includes creates, archives, and interface views) or `TransactionTreeStream` (includes exercise events and choices). Choose based on what data your queries need.
+- **`--pipeline-ledger-start`** — Use `Genesis` to ingest all historical data, or a specific offset to start from a known point.
+- **`--pipeline-party`** — Specify which party's visible contracts to project. Restricting to a party reduces storage and processing.
+
+## SQL Query Examples
+
+### Query Active Contracts
+
+```sql
+SELECT
+  contract_id,
+  payload->>'provider'    AS provider,
+  payload->>'user'        AS user,
+  payload->>'description' AS description,
+  (payload->>'expiresAt')::timestamp AS expires_at
+FROM
+  active_contracts
+WHERE
+  template_id LIKE '%Licensing.License:License%'
+ORDER BY
+  expires_at ASC;
+```
+
+### Query by Field Value
+
+```sql
+SELECT contract_id, payload
+FROM active_contracts
+WHERE
+  template_id LIKE '%MyTemplate%'
+  AND (payload->>'value')::numeric > 1000;
+```
+
+### Count Active Contracts by Template
+
+```sql
+SELECT
+  template_id,
+  COUNT(*) AS active_count
+FROM active_contracts
+GROUP BY template_id
+ORDER BY active_count DESC;
+```
+
+### View Transaction History for a Party
+
+```sql
+SELECT
+  transaction_id,
+  event_type,
+  template_id,
+  contract_id,
+  created_at
+FROM events
+WHERE
+  (payload->>'owner') = 'Alice::122012ab...'
+ORDER BY created_at DESC
+LIMIT 50;
+```
+
+### Add a Custom Index
+
+Add indexes on columns you query frequently:
+
+```sql
+CREATE INDEX idx_license_expires
+  ON active_contracts ((payload->>'expiresAt'))
+  WHERE template_id LIKE '%License%';
+```
+
+## Performance Best Practices
+
+- **Specify columns** — Avoid `SELECT *` on large tables; fetch only the fields you need
+- **Filter by `template_id`** — Always narrow by template before applying payload filters
+- **Use connection pooling** — Use HikariCP (Java), `pg-pool` (Node.js), or similar between your backend and PostgreSQL
+- **Index time fields** — Add indexes on `created_at`, `effective_at`, or payload timestamp fields for time-range queries
+
+## High Availability
+
+Each validator runs its own PQS instance backed by its own PostgreSQL database. If one PQS instance becomes unavailable, your application can fail over to another validator's PQS.
+
+Design your backend for failover:
+
+- Configure multiple PQS connection strings, one per validator
+- Implement health checks and automatic failover
+- Accept that different PQS instances may be at slightly different offsets during normal operation — they converge once all pending updates are delivered
+
+## Sharing the PQS Database
+
+If your application manages its own Flyway migrations in the same PostgreSQL database as PQS, configure Flyway to use a different versioning table to avoid conflicts:
+
+```bash
+flyway -configFiles=conf/flyway.toml migrate \
+  -table=myapp_version \
+  -baselineOnMigrate=true \
+  -baselineVersion=0
+```
+
+Both PQS and your application can then manage their own schema versions independently. Limit your application to adding indexes and other non-conflicting changes.
+
+## Interactive Exploration with Daml Shell
+
+To explore PQS data interactively without writing SQL, use [Daml Shell](/sdks/cli/daml-shell):
+
+```bash
+dpm daml-shell \
+  --postgres-host localhost \
+  --postgres-database pqs_db
+```
+
+Daml Shell lets you browse contracts by template name, look up contracts by ID, navigate transaction history by offset, and filter with `where` clauses — all without writing raw SQL.
+
+## PQS in cn-quickstart
+
+The cn-quickstart backend demonstrates PQS usage in the `repository/` and `pqs/` modules. The `Pqs` class generates SQL queries and the `DamlRepository` class provides domain-specific methods that combine PQS reads with Ledger API writes. See [Backend Development](/appdev/building/backend-dev) for detailed code examples.
+
+## Related Pages
+
+- [Daml Shell](/sdks/cli/daml-shell) — Interactive terminal for exploring PQS data
+- [LocalNet](/sdks/tools/localnet) — Pre-configured PQS instances for local development
+- [Ledger API](/sdks/api/ledger-api) — The transaction stream that PQS subscribes to
+- [Backend development module](/appdev/building/backend-dev) — Using PQS in a Java backend application
